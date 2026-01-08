@@ -1,0 +1,75 @@
+import { Module, NestModule, MiddlewareConsumer } from "@nestjs/common";
+import { ScheduleModule } from '@nestjs/schedule';
+import { BullModule } from "@nestjs/bull";
+import { AuthModule } from "./modules/auth/auth.module";
+import { UsersModule } from "./modules/users/users.module";
+import { EmailModule } from "./modules/email/email.module";
+import { ProfileModule } from "./modules/profile/profile.module";
+import { BlogsModule } from "modules/blogs/blogs.module";
+import { ImageOptimizationModule } from "modules/image-optimization/image-optimization.module";
+import { UploadModule } from "modules/upload/upload.module";
+import { DashboardModule } from "modules/dashboard/dashboard.module";
+import { GraphQLModule } from "@nestjs/graphql";
+import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo";
+import { join } from "path";
+import { LoggerMiddleware } from "./common/logger.middleware";
+import { PerformanceMiddleware } from "./common/performance.middleware";
+import { ImageOptimizationMiddleware } from "common/image-optimization.middleware";
+import { DatabaseModule } from "./db/database.module";
+import { CacheModule } from "./common/cache.module";
+
+@Module({
+  imports: [
+    // 👇 Import your global infrastructure modules here
+    DatabaseModule,
+    CacheModule,
+
+    // Third-party modules
+    BullModule.forRoot({
+      redis: {
+        host: process.env.REDIS_HOST,
+        port: Number(process.env.REDIS_PORT),
+        ...(process.env.REDIS_PASSWORD && {
+          password: process.env.REDIS_PASSWORD,
+        }),
+      },
+      defaultJobOptions: {
+        removeOnComplete: 100,
+        removeOnFail: 100,
+        attempts: 3,
+        backoff: { type: "exponential", delay: 1000 },
+      },
+    }),
+
+    // Feature modules
+    AuthModule,
+    UsersModule,
+    EmailModule,
+    ProfileModule,
+    BlogsModule,
+    ImageOptimizationModule,
+    UploadModule,
+    DashboardModule,
+    // GraphQL setup
+    ScheduleModule.forRoot(),
+    GraphQLModule.forRoot<ApolloDriverConfig>({
+      driver: ApolloDriver,
+      autoSchemaFile: join(process.cwd(), "src/schema.gql"),
+      context: ({ req }) => ({ req }),
+      graphiql: true,
+      subscriptions: { "graphql-ws": true },
+      playground: false,
+      introspection: true,
+      cache: "bounded",
+    }),
+  ],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(PerformanceMiddleware)
+      .forRoutes("*")
+      .apply(LoggerMiddleware)
+      .forRoutes("*");
+  }
+}

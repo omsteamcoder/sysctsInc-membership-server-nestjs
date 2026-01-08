@@ -1,0 +1,18 @@
+{
+  "questions": [
+    {
+      "question_text": "What is the acceleration due to gravity?",
+      "options": ["9.8 m/s²", "10 m/s²", "9 m/s²", "8.9 m/s²"],
+      "correct_answers": [0],
+      "explanation": "Gravity on Earth is approximately 9.8 m/s².",
+      "marks": 4
+    },
+    {
+      "question_text": "Which gas do plants produce during photosynthesis?",
+      "options": ["Oxygen", "Carbon Dioxide", "Nitrogen", "Hydrogen"],
+      "correct_answers": [0],
+      "explanation": "Plants release oxygen during photosynthesis.",
+      "marks": 4
+    }
+  ]
+}

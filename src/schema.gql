@@ -1,0 +1,137 @@
+# ------------------------------------------------------
+# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
+# ------------------------------------------------------
+
+type UserType {
+  id: Int!
+  name: String!
+  email: String!
+  role: String!
+  created_at: DateTime!
+}
+
+"""
+A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
+"""
+scalar DateTime
+
+type ProfileType {
+  studentId: Int!
+  firstName: String!
+  lastName: String!
+  dateOfBirth: String
+  gender: String
+  contactNumber: String
+  schoolName: String
+  board: String
+  class: String
+  yearOfPassing: Int
+  preferredCourse: String
+  targetExamYear: Int
+}
+
+type Blog {
+  id: Int!
+  slug: String!
+  title: String!
+  excerpt: String
+  author: String
+  content: String
+  readTime: String
+  category: String
+  image: String
+  featured: Boolean
+  metaTitle: String
+  metaDescription: String
+  metaKeywords: [String!]
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type UploadResponseDto {
+  url: String
+  fileName: String
+  fileSize: Int
+  mimeType: String
+  originalName: String
+  uploadPath: String
+}
+
+type DeleteResponseDto {
+  success: Boolean
+  message: String
+}
+
+type Query {
+  users: [UserType!]!
+  user(id: Float!): UserType!
+  studentProfile: ProfileType
+  blogs: [Blog!]!
+  blog(slug: String!): Blog!
+}
+
+type Mutation {
+  updateUser(id: Float!, data: UpdateUserInput!): UserType!
+  createUser(data: CreateUserInput!): UserType!
+  enableUser(id: Float!, temporaryPassword: String): UserType!
+  disableUser(id: Float!): UserType!
+  deleteUser(id: Float!): Boolean!
+  createProfile(input: ProfileInput!): ProfileType!
+  updateProfile(input: ProfileInput!): ProfileType!
+  createOrUpdateProfileById(studentId: Float!, input: ProfileInput!): ProfileType!
+  updateProfileById(studentId: Float!, input: ProfileInput!): ProfileType!
+  createBlog(input: BlogInput!): Blog!
+  updateBlog(slug: String!, input: BlogInput!): Blog!
+  deleteBlog(slug: String!): Boolean!
+  uploadResume(file: Upload!): UploadResponseDto!
+  uploadDocument(file: Upload!, type: String): UploadResponseDto!
+  deleteUploadedFile(filename: String!, type: String! = "resumes"): DeleteResponseDto!
+  updateFile(filename: String!, type: String!, file: Upload!): UploadResponseDto!
+}
+
+input UpdateUserInput {
+  name: String!
+  email: String!
+  password: String!
+  role: String!
+}
+
+input CreateUserInput {
+  name: String!
+  email: String!
+  password: String!
+  role: String
+}
+
+input ProfileInput {
+  firstName: String!
+  lastName: String!
+  dateOfBirth: String
+  gender: String
+  contactNumber: String
+  schoolName: String
+  board: String
+  class: String
+  yearOfPassing: Int
+  preferredCourse: String
+  targetExamYear: Int
+}
+
+input BlogInput {
+  slug: String
+  title: String!
+  excerpt: String
+  author: String
+  date: String
+  readTime: String
+  category: String
+  image: String
+  content: String
+  metaTitle: String
+  metaDescription: String
+  metaKeywords: [String!]
+  featured: Boolean
+}
+
+"""The `Upload` scalar type represents a file upload."""
+scalar Upload
