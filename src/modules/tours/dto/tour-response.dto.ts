@@ -1,0 +1,71 @@
+export class TourPackageResponseDto {
+  id!: number;
+  name!: string;
+  slug!: string;
+  category_id!: number;
+  category_name!: string;
+  category_slug!: string;
+  short_description?: string;
+  detailed_description?: string;
+  duration_days!: number;
+  duration_nights!: number;
+  difficulty_level!: string;
+  min_participants!: number;
+  max_participants?: number;
+  base_price!: number;
+  discounted_price?: number;
+  is_discount_active!: boolean;
+  commission_percentage!: number;
+  includes!: string[];
+  excludes!: string[];
+  highlights!: string[];
+  itinerary!: any[];
+  main_image?: string;
+  gallery!: any[];
+  destinations!: Array<{
+    id: number;
+    name: string;
+    slug: string;
+    description?: string;
+    image_url?: string;
+  }>;
+  departures!: Array<{
+    id: number;
+    departure_date: Date;
+    end_date: Date;
+    seats_available: number;
+    seats_booked: number;
+    is_active: boolean;
+    cut_off_days: number;
+    special_notes?: string;
+  }>;
+  itinerary_days!: Array<{
+    id: number;
+    day_number: number;
+    title: string;
+    description: string;
+    accommodation_type?: string;
+    meal_plan?: string;
+    activities: string[];
+    distance_covered?: string;
+    images: any[];
+  }>;
+  reviews!: Array<{
+    id: number;
+    user_id: number;
+    user_name?: string;
+    rating: number;
+    title?: string;
+    review?: string;
+    is_verified: boolean;
+    created_at: Date;
+  }>;
+  is_active!: boolean;
+  is_featured!: boolean;
+  is_best_seller!: boolean;
+  meta_title?: string;
+  meta_description?: string;
+  meta_keywords!: string[];
+  created_at!: Date;
+  updated_at!: Date;
+}

@@ -21,6 +21,7 @@ import { plansModule } from "modules/plans/plan.module";
 import { PaymentsModule } from "modules/payments/payments.module";
 import { TicketsModule } from "modules/tickets/tickets.module";
 import { AuditLogsModule } from "modules/audit-logs/audit-logs.module";
+import { ToursModule } from "modules/tours/tours.module";
 @Module({
   imports: [
     // 👇 Import your global infrastructure modules here
@@ -57,6 +58,7 @@ import { AuditLogsModule } from "modules/audit-logs/audit-logs.module";
     PaymentsModule,
     TicketsModule,
     AuditLogsModule,
+    ToursModule,
     // GraphQL setup
     ScheduleModule.forRoot(),
     GraphQLModule.forRoot<ApolloDriverConfig>({

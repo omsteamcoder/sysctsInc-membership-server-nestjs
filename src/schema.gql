@@ -188,6 +188,150 @@ type TicketCommentType {
   user_email: String
 }
 
+type DestinationType {
+  id: Int!
+  name: String!
+  slug: String!
+  description: String
+  image_url: String
+}
+
+type DepartureType {
+  id: Int!
+  departure_date: DateTime!
+  end_date: DateTime!
+  seats_available: Int!
+  seats_booked: Int!
+  is_active: Boolean!
+  cut_off_days: Int!
+  special_notes: String
+}
+
+type ItineraryDayType {
+  id: Int!
+  day_number: Int!
+  title: String!
+  description: String!
+  accommodation_type: String
+  meal_plan: String
+  activities: [String!]!
+  distance_covered: String
+  images: [String!]!
+}
+
+type ReviewType {
+  id: Int!
+  user_id: Int!
+  user_name: String
+  rating: Int!
+  title: String
+  review: String
+  is_verified: Boolean!
+  created_at: DateTime!
+}
+
+type TourPackageType {
+  id: Int!
+  name: String!
+  slug: String!
+  category_id: Int!
+  category_name: String!
+  category_slug: String!
+  short_description: String
+  detailed_description: String
+  duration_days: Int!
+  duration_nights: Int!
+  difficulty_level: String!
+  min_participants: Int!
+  max_participants: Int
+  base_price: Float!
+  discounted_price: Float
+  is_discount_active: Boolean!
+  commission_percentage: Float!
+  includes: [String!]!
+  excludes: [String!]!
+  highlights: [String!]!
+  itinerary: [String!]!
+  main_image: String
+  gallery: [String!]!
+  destinations: [DestinationType!]!
+  departures: [DepartureType!]!
+  itinerary_days: [ItineraryDayType!]
+  reviews: [ReviewType!]
+  is_active: Boolean!
+  is_featured: Boolean!
+  is_best_seller: Boolean!
+  meta_title: String
+  meta_description: String
+  meta_keywords: [String!]!
+  created_at: DateTime!
+  updated_at: DateTime!
+}
+
+type TourCategoryType {
+  id: Int!
+  name: String!
+  slug: String!
+  description: String
+  image_url: String
+  is_active: Boolean!
+  display_order: Int!
+  meta_title: String
+  meta_description: String
+  created_at: DateTime!
+  updated_at: DateTime!
+}
+
+type ParticipantType {
+  full_name: String!
+  age: Int!
+  gender: String
+  id_proof_type: String
+  id_proof_number: String
+  emergency_contact: String
+  medical_conditions: String
+  dietary_preferences: String
+  room_sharing_preference: String
+}
+
+type TourBookingType {
+  id: Int!
+  booking_reference: String!
+  user_id: Int!
+  tour_package_id: Int!
+  departure_id: Int!
+  tour_name: String!
+  tour_slug: String!
+  tour_image: String
+  departure_date: DateTime!
+  end_date: DateTime!
+  total_participants: Int!
+  participants_details: [ParticipantType!]!
+  special_requirements: String
+  package_price_per_person: Float!
+  total_amount: Float!
+  discount_amount: Float!
+  final_amount: Float!
+  commission_amount: Float!
+  payment_status: String!
+  payment_method: String
+  payment_id: String
+  booking_status: String!
+  cancellation_reason: String
+  cancellation_date: DateTime
+  admin_notes: String
+  created_at: DateTime!
+  updated_at: DateTime!
+}
+
+type TourStatsType {
+  totalTours: Int!
+  activeTours: Int!
+  totalBookings: Int!
+  totalCategories: Int!
+  totalRevenue: Int!
+}
+
 type Query {
   users: [UserType!]!
   user(id: Float!): UserType!
@@ -211,6 +355,30 @@ type Query {
   myTickets: [TicketType!]!
   ticket(id: Int!): TicketType!
   getTicketComments(ticket_id: Int!): [TicketCommentType!]!
+  tourPackages(filters: SearchToursInput): [TourPackageType!]!
+  tourPackage(id: Int, slug: String): TourPackageType!
+  tourCategories(active: Boolean = true): [TourCategoryType!]!
+  featuredTours(limit: Int): [TourPackageType!]!
+  myTourBookings(status: String): [TourBookingType!]!
+  tourStats: TourStatsType!
+}
+
+input SearchToursInput {
+  is_active: Boolean
+  category_id: Int
+  category_slug: String
+  destination_id: Int
+  destination_slug: String
+  is_featured: Boolean
+  is_best_seller: Boolean
+  min_price: Float
+  max_price: Float
+  duration_min: Int
+  duration_max: Int
+  search: String
+  limit: Int
+  offset: Int
+  noCache: Boolean
 }
 
 type Mutation {
@@ -243,6 +411,12 @@ type Mutation {
   createTicket(data: CreateTicketInput!): TicketType!
   updateTicket(id: Int!, data: UpdateTicketInput!): TicketType!
   addTicketComment(ticket_id: Int!, comment: String!): TicketCommentType!
+  createTourPackage(data: CreateTourPackageInput!): TourPackageType!
+  updateTourPackage(id: Int!, data: UpdateTourPackageInput!): TourPackageType!
+  toggleTourPackageActive(id: Int!): TourPackageType!
+  toggleTourPackageFeatured(id: Int!): TourPackageType!
+  createTourCategory(data: CreateTourCategoryInput!): TourCategoryType!
+  createTourBooking(data: CreateTourBookingInput!): TourBookingType!
 }
 
 input UpdateUserInput {
@@ -345,4 +519,96 @@ input UpdateTicketInput {
   status: String
   priority: String
   assigned_admin: Int
+}
+
+input CreateTourPackageInput {
+  name: String!
+  slug: String!
+  category_id: Int!
+  short_description: String
+  detailed_description: String
+  duration_days: Int!
+  duration_nights: Int!
+  difficulty_level: String
+  min_participants: Int
+  max_participants: Int
+  base_price: Float!
+  discounted_price: Float
+  is_discount_active: Boolean
+  commission_percentage: Float
+  includes: [String!]
+  excludes: [String!]
+  highlights: [String!]
+  itinerary: [String!]
+  main_image: String
+  gallery: [String!]
+  destination_ids: [Int!]
+  is_active: Boolean
+  is_featured: Boolean
+  is_best_seller: Boolean
+  meta_title: String
+  meta_description: String
+  meta_keywords: [String!]
+}
+
+input UpdateTourPackageInput {
+  name: String
+  slug: String
+  category_id: Int
+  short_description: String
+  detailed_description: String
+  duration_days: Int
+  duration_nights: Int
+  difficulty_level: String
+  min_participants: Int
+  max_participants: Int
+  base_price: Float
+  discounted_price: Float
+  is_discount_active: Boolean
+  commission_percentage: Float
+  includes: [String!]
+  excludes: [String!]
+  highlights: [String!]
+  itinerary: [String!]
+  main_image: String
+  gallery: [String!]
+  destination_ids: [Int!]
+  is_active: Boolean
+  is_featured: Boolean
+  is_best_seller: Boolean
+  meta_title: String
+  meta_description: String
+  meta_keywords: [String!]
+}
+
+input CreateTourCategoryInput {
+  name: String!
+  slug: String!
+  description: String
+  image_url: String
+  display_order: Int
+  meta_title: String
+  meta_description: String
+  is_active: Boolean
+}
+
+input CreateTourBookingInput {
+  tour_package_id: Int!
+  departure_id: Int!
+  total_participants: Int!
+  participants_details: [ParticipantInput!]!
+  special_requirements: String
+  payment_method: String
+}
+
+input ParticipantInput {
+  full_name: String!
+  age: Int!
+  gender: String
+  id_proof_type: String
+  id_proof_number: String
+  emergency_contact: String
+  medical_conditions: String
+  dietary_preferences: String
+  room_sharing_preference: String
 }
