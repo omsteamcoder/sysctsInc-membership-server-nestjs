@@ -1,16 +1,34 @@
-export class RegisterDto {
-  name!: string;
-  email!: string;
-  role?: string;
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MinLength } from "class-validator";
 
-  // Extended student fields
-  fullName!: string;
-  parentName!: string;
-  gender!: string;
-  dob!: string;
+export class RegisterDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  @IsNotEmpty()
   mobile!: string;
-  studyingClass!: string;
-  school!: string;
-  board!: string;
-  district?: string;
+  
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, {
+    message: "Invalid PAN format (e.g. ABCDE1234F)",
+  })
+  panNumber!: string;
+
+  @IsString()
+  @MinLength(6)
+  password!: string;
+
+  // Optional metadata
+  @IsOptional()
+  @IsString()
+  registrationSource?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
 }

@@ -10,6 +10,10 @@ import {
   Post,
   Query,
   Put,
+  UseInterceptors,
+  UploadedFile,
+  Req,
+  ParseIntPipe
 } from "@nestjs/common";
 import { UsersService } from "./users.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -17,6 +21,7 @@ import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
 import { EmailService } from "../email/email.service";
 import { RedisCacheService } from "../../common/redis-cache.service";
+import { FileInterceptor } from "@nestjs/platform-express";
 
 @Controller("users")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -29,7 +34,9 @@ export class UsersController {
 
   @Get()
   @Roles("admin")
-  getAll(@Query() query: { role?: string; legacy_user?: boolean; search?: string }) {
+  getAll(
+    @Query() query: { role?: string; legacy_user?: boolean; search?: string }
+  ) {
     return this.usersService.getAll(query);
   }
 
@@ -39,12 +46,20 @@ export class UsersController {
     return this.usersService.getById(id);
   }
 
+  @Post(":id/send-legacy-login")
+@Roles("admin")
+async sendLegacyLogin(
+  @Param("id", ParseIntPipe) id: number,
+  @Req() req,
+) {
+  return this.usersService.sendLegacyLogin(id, req.user.id);
+}
   @Post()
   @Roles("admin")
   async create(
     @Body()
     createUserDto: {
-      full_name: string;
+      name: string;
       email: string;
       mobile?: string;
       password: string;
@@ -60,9 +75,10 @@ export class UsersController {
   @Roles("admin")
   update(
     @Param("id") id: number,
-    @Body() body: { 
-      full_name?: string; 
-      email?: string; 
+    @Body()
+    body: {
+      name?: string;
+      email?: string;
       mobile?: string;
       password?: string;
       legacy_user_flag?: boolean;
@@ -74,10 +90,7 @@ export class UsersController {
   // Assign/change user role
   @Patch(":id/role")
   @Roles("admin")
-  async assignRole(
-    @Param("id") id: number,
-    @Body() body: { role_id: number }
-  ) {
+  async assignRole(@Param("id") id: number, @Body() body: { role_id: number }) {
     return this.usersService.assignRole(id, body.role_id);
   }
 
@@ -88,7 +101,9 @@ export class UsersController {
     @Param("id") id: number,
     @Body() body: { legacy_user_flag: boolean }
   ) {
-    return this.usersService.update(id, { legacy_user_flag: body.legacy_user_flag });
+    return this.usersService.update(id, {
+      legacy_user_flag: body.legacy_user_flag,
+    });
   }
 
   // Enable user login by setting a temporary password
@@ -100,7 +115,12 @@ export class UsersController {
   ) {
     return this.usersService.enableUser(id, body.temporaryPassword);
   }
-
+  @Post("bulk-onboard")
+  @Roles("admin")
+  @UseInterceptors(FileInterceptor("file"))
+  async bulkOnboard(@UploadedFile() file: Express.Multer.File) {
+    return this.usersService.processBulkUpload(file.buffer);
+  }
   // Disable user login by clearing password hash
   @Patch(":id/disable")
   @Roles("admin")

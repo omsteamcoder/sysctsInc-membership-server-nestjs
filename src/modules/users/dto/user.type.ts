@@ -1,4 +1,4 @@
-import { ObjectType, Field, Int } from '@nestjs/graphql';
+import { ObjectType, Field, Int } from "@nestjs/graphql";
 
 @ObjectType()
 export class UserType {
@@ -6,7 +6,7 @@ export class UserType {
   id!: number;
 
   @Field()
-  full_name!: string;
+  name!: string;
 
   @Field()
   email!: string;
@@ -61,4 +61,10 @@ export class UserType {
 
   @Field()
   has_profile!: boolean;
+
+  @Field({ nullable: true })
+  referral_code?: string;
+
+  @Field()
+  individual_no?: string;
 }

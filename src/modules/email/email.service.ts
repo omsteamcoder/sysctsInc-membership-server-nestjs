@@ -7,7 +7,46 @@ export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
   constructor(@InjectQueue("emailQueue") private emailQueue: Queue) {}
+  async sendVerificationOtpEmail(email: string, name: string, otp: string) {
+    const job = await this.emailQueue.add(
+      "sendVerificationOtpEmail",
+      { email, name, otp },
+      {
+        priority: 1,
+        attempts: 3,
+        backoff: {
+          type: "exponential",
+          delay: 1000,
+        },
+        removeOnComplete: true,
+      }
+    );
 
+    this.logger.log(
+      `OTP verification email queued for ${email}, Job ID: ${job.id}`
+    );
+    return job;
+  }
+async sendPasswordSetupEmail(
+  email: string,
+  name: string, // Added name parameter
+  password: string,
+  loginUrl: string
+) {
+  const job = await this.emailQueue.add(
+    "sendPasswordSetupEmail",
+    { email, name, password, loginUrl },
+    {
+      priority: 1,
+      attempts: 3,
+      backoff: { type: "exponential", delay: 1000 },
+      removeOnComplete: true,
+    }
+  );
+
+  this.logger.log(`Password setup email queued for ${email}`);
+  return job;
+}
   async sendWelcomeEmail(email: string, name: string) {
     const startTime = Date.now();
 
@@ -32,7 +71,9 @@ export class EmailService {
 
     return job;
   }
-
+  async sendVerificationSuccessEmail(email: string, name: string) {
+    return this.emailQueue.add("sendVerificationSuccess", { email, name });
+  }
   async sendVerificationEmail(email: string, name: string, token: string) {
     const startTime = Date.now();
 

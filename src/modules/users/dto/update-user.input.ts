@@ -6,7 +6,7 @@ export class UpdateUserInput {
   @Field({ nullable: true })
   @IsOptional()
   @IsString()
-  full_name?: string;
+  name?: string;
 
   @Field({ nullable: true })
   @IsOptional()

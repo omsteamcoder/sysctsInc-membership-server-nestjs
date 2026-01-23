@@ -1,12 +1,18 @@
-import { InputType, Field } from '@nestjs/graphql';
-import { IsEmail, IsString, IsOptional, IsBoolean, IsNumber } from 'class-validator';
+import { InputType, Field } from "@nestjs/graphql";
+import {
+  IsEmail,
+  IsString,
+  IsOptional,
+  IsBoolean,
+  IsNumber,
+} from "class-validator";
 
 @InputType()
 export class CreateUserInput {
   @Field({ nullable: true })
   @IsOptional()
   @IsString()
-  full_name?: string;
+  name?: string;
 
   @Field()
   @IsEmail()
@@ -35,4 +41,7 @@ export class CreateUserInput {
   @IsOptional()
   @IsString()
   registration_source?: string;
+
+  @Field({ nullable: true })
+  referral_code?: string;
 }

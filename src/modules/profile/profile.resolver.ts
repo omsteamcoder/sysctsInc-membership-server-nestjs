@@ -26,7 +26,14 @@ export class ProfileResolver {
     @Context() ctx
   ) {
     // UPSERT for own profile
-    return this.service.createOrUpdate(ctx.req.user.userId, input);
+    const normalizedInput = {
+  ...input,
+  plan_validity: input.plan_validity
+    ? input.plan_validity.toISOString()
+    : undefined,
+};
+
+    return this.service.createOrUpdate(ctx.req.user.userId, normalizedInput);
   }
 
   @Mutation(() => ProfileType)
@@ -44,7 +51,14 @@ export class ProfileResolver {
     @Args("input") input: ProfileInput,
     @Context() ctx
   ) {
-    return this.service.createOrUpdate(ctx.req.user.userId, input);
+    const normalizedInput = {
+  ...input,
+  plan_validity: input.plan_validity
+    ? input.plan_validity.toISOString()
+    : undefined,
+};
+
+    return this.service.createOrUpdate(ctx.req.user.userId, normalizedInput);
   }
 
   // ADMIN/TICKET_HANDLER: Create or update any user profile (UPSERT)
@@ -54,7 +68,14 @@ export class ProfileResolver {
     @Args("userId") userId: number,
     @Args("input") input: ProfileInput
   ) {
-    return this.service.createOrUpdate(userId, input);
+    const normalizedInput = {
+  ...input,
+  plan_validity: input.plan_validity
+    ? input.plan_validity.toISOString()
+    : undefined,
+};
+
+    return this.service.createOrUpdate(userId, normalizedInput);
   }
 
   @Mutation(() => ProfileType)

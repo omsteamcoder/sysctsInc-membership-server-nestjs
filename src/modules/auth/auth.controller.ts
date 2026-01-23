@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Res, Get, Query } from "@nestjs/common";
+import { Controller, Post, Body, Res, Get, Query,Patch } from "@nestjs/common";
 import { Response } from "express";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
@@ -12,22 +12,20 @@ import {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Post("register")
+@Post("register")
   async register(@Body() body: RegisterDto) {
-    return this.authService.register(
-      body.name,
-      body.email,
-      body.role,
-      body.fullName,
-      body.parentName,
-      body.gender,
-      body.dob,
-      body.mobile,
-      body.studyingClass,
-      body.school,
-      body.board,
-      body.district,
-    );
+    return this.authService.register(body);
+  }
+
+  @Post("verify-otp")
+  async verifyOtp(@Body() body: { email: string; otp: string }) {
+    return this.authService.verifyEmailOtp(body.email, body.otp);
+  }
+
+  @Patch("complete-profile") // Used in Step 3
+  async completeProfile(@Body() body: { email: string; panNumber: string }) {
+    if (!body.panNumber) throw new BadRequestException("PAN Number is required");
+    return this.authService.updatePan(body.email, body.panNumber);
   }
 
   @Post("login")
@@ -41,7 +39,7 @@ export class AuthController {
     );
 
     // Set HTTP-only cookie
-    res.cookie("auth_token", token, {
+    res.cookie("admin_sysctsInc_token", token, {
       httpOnly: true,
       secure: process.env.APP_ENV === "production",
       sameSite: "lax",
@@ -50,59 +48,37 @@ export class AuthController {
 
     return { token, user };
   }
-
-  // auth.controller.ts
   @Get("verify-email")
-  async verifyEmail(@Query("token") token: string) {
-    try {
-      const result = await this.authService.verifyEmail(token);
-      return {
-        success: true,
-        message: result.message || "Email verified successfully",
-      };
-    } catch (error) {
-      if (error instanceof BadRequestException) {
-        throw new BadRequestException({
-          success: false,
-          message: error.message,
-        });
-      }
-      throw new InternalServerErrorException({
-        success: false,
-        message: "Email verification failed",
-      });
-    }
+  async verifyEmail(@Query("email") email: string, @Query("token") token: string) {
+    return this.authService.verifyEmailOtp(email, token);
   }
 
   @Post("resend-verification")
   async resendVerification(@Body() body: { email: string }) {
     return this.authService.resendVerification(body.email);
   }
+  @Post("start-registration")
+  async startRegistration(@Body() body: { name: string; email: string }) {
+    return this.authService.startRegistration(body.name, body.email);
+  }
+  @Post("set-password")
+  async setPassword(
+    @Body() body: { userId: string; token: string; password: string }
+  ) {
+    return this.authService.setPassword(body.userId, body.token, body.password);
+  }
   @Get("user-status")
   async getUserStatus(@Query("email") email: string) {
-    try {
-      if (!email) {
-        throw new BadRequestException("Email is required");
-      }
-
-      const userStatus = await this.authService.getUserStatus(email);
-
-      return {
-        success: true,
-        data: userStatus,
-      };
-    } catch (error) {
-      if (error instanceof BadRequestException) {
-        throw new BadRequestException({
-          success: false,
-          message: error.message,
-        });
-      }
-      throw new InternalServerErrorException({
-        success: false,
-        message: "Failed to get user status",
-      });
+    if (!email) {
+      throw new BadRequestException("Email is required");
     }
+
+    const userStatus = await this.authService.getUserStatus(email);
+
+    return {
+      success: true,
+      data: userStatus,
+    };
   }
   @Post("forgot-password")
   async forgotPassword(@Body() body: { email: string }) {

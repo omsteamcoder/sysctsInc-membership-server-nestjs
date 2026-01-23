@@ -10,109 +10,15 @@ import * as argon2 from "argon2";
 import * as jwt from "jsonwebtoken";
 import * as crypto from "crypto";
 import { EmailService } from "../email/email.service";
-
+import { RegisterDto } from "./dto/register.dto";
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
     private readonly db: PostgresService,
-    private readonly emailService: EmailService
+    private readonly emailService: EmailService,
   ) {}
-
-  async register(
-    name: string,
-    email: string,
-    role = "student",
-    fullName?: string,
-    parentName?: string,
-    gender?: string,
-    dob?: string,
-    mobile?: string,
-    studyingClass?: string,
-    school?: string,
-    board?: string,
-    district?: string
-  ) {
-    const startTime = Date.now();
-
-    try {
-      // Check if user exists
-      const existingUser = await this.db.query(
-        `SELECT 1 FROM users WHERE email = $1 LIMIT 1`,
-        [email]
-      );
-
-      if (existingUser.rows.length > 0) {
-        throw new ConflictException("Email already exists");
-      }
-      // Check if mobile already exists
-      if (mobile) {
-        const existingMobile = await this.db.query(
-          `SELECT 1 FROM student_profiles WHERE contact_number = $1 LIMIT 1`,
-          [mobile]
-        );
-
-        if (existingMobile.rows.length > 0) {
-          throw new ConflictException("Mobile number already exists");
-        }
-      }
-
-      // Generate verification token
-      const verificationToken = crypto.randomBytes(32).toString("hex");
-      const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-      // Create user WITHOUT password
-      const result = await this.db.query(
-        `INSERT INTO users (name, email, password_hash, role, verification_token, verification_expires) 
-       VALUES ($1, $2, NULL, $3, $4, $5)
-       RETURNING id, name, email, role`,
-        [name, email, role, verificationToken, verificationExpires]
-      );
-
-      const newUser = result.rows[0];
-
-      // Create student profile
-      if (role === "student" && fullName) {
-        await this.db.query(
-          `INSERT INTO student_profiles (
-          student_id, first_name, last_name, date_of_birth, gender,
-          contact_number, parent_guardian_name, school_name, board, class_name, district
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [
-            newUser.id,
-            fullName.split(" ")[0] || fullName,
-            fullName.split(" ").slice(1).join(" "),
-            dob ? new Date(dob) : null,
-            gender,
-            mobile,
-            parentName,
-            school,
-            board,
-            studyingClass,
-            district,
-          ]
-        );
-      }
-
-      // Send verification email
-      this.emailService
-        .sendVerificationEmail(email, name, verificationToken)
-        .catch((err) =>
-          this.logger.warn(`Failed to send verification email: ${err.message}`)
-        );
-
-      return {
-        message:
-          "Registration successful. Please check your email to verify your account.",
-        user: newUser,
-      };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Auth.register error: ${msg}`);
-      throw error;
-    }
-  }
 
   async login(email: string, password: string) {
     const startTime = Date.now();
@@ -120,42 +26,54 @@ export class AuthService {
     try {
       const dbStart = Date.now();
       const userQuery = await this.db.query(
-        `SELECT id, name, email, role, password_hash, email_verified, has_logged_in
-       FROM users 
-       WHERE email=$1 
-       LIMIT 1`,
-        [email]
+        `SELECT
+  u.id,
+  u.name,
+  u.email,
+  u.password_hash,
+  r.name AS role,
+  r.permissions,
+  u.mobile_verified,
+  u.legacy_user_flag,
+  u.login_count,
+  (u.login_count > 0) AS has_logged_in
+FROM users u
+LEFT JOIN roles r ON r.id = u.role_id
+WHERE u.email = $1
+LIMIT 1;`,
+        [email],
       );
       const dbDuration = Date.now() - dbStart;
 
       if (!userQuery.rows.length) {
         await argon2.verify(
           "$argon2id$v=19$m=2048,t=2,p=1$fakehashforsecurity$fakesalt",
-          password
+          password,
         );
         throw new UnauthorizedException("Invalid credentials");
       }
 
       const user = userQuery.rows[0]; // ← FIX
 
-      // Mark first-login
       if (!user.has_logged_in) {
         await this.db.query(
-          `UPDATE users SET has_logged_in = true WHERE id = $1`,
-          [user.id]
+          `UPDATE users
+     SET last_login_at = NOW(),
+         login_count = login_count + 1,
+         legacy_user_flag = false
+     WHERE id = $1`,
+          [user.id],
         );
-        user.has_logged_in = true;
       }
-
       if (user.role === "student" && !user.email_verified) {
         throw new UnauthorizedException(
-          "Please verify your email before logging in."
+          "Please verify your email before logging in.",
         );
       }
 
       if (user.role === "student" && !user.password_hash) {
         throw new UnauthorizedException(
-          "Your login will be activated once the admin assigns your first test."
+          "Your login will be activated once the admin assigns your first test.",
         );
       }
 
@@ -171,13 +89,13 @@ export class AuthService {
       const token = jwt.sign(
         { id: user.id, role: user.role },
         process.env.JWT_SECRET!,
-        { expiresIn: "7d" }
+        { expiresIn: "7d" },
       );
       const tokenDuration = Date.now() - tokenStart;
 
       const totalDuration = Date.now() - startTime;
       this.logger.log(
-        `📊 Auth.login() - DB: ${dbDuration}ms, Compare: ${compareDuration}ms, Token: ${tokenDuration}ms, Total: ${totalDuration}ms`
+        `📊 Auth.login() - DB: ${dbDuration}ms, Compare: ${compareDuration}ms, Token: ${tokenDuration}ms, Total: ${totalDuration}ms`,
       );
 
       return {
@@ -191,66 +109,251 @@ export class AuthService {
       };
     } catch (error) {
       this.logger.error(
-        `Auth.login error: ${error instanceof Error ? error.message : error}`
+        `Auth.login error: ${error instanceof Error ? error.message : error}`,
       );
       throw error;
     }
   }
+  async register(dto: RegisterDto) {
+    const { name, email, mobile, panNumber, password } = dto;
 
-  async verifyEmail(token: string) {
+    // BEGIN TRANSACTION
+    await this.db.query("BEGIN");
+
     try {
-      // 1. First check if any user has this token
-      const result = await this.db.query(
-        `SELECT id, email_verified, verification_expires FROM users WHERE verification_token = $1`,
-        [token]
+      // 1️⃣ Check existing user
+      const values: any[] = [email, mobile];
+      let query = `SELECT id FROM users WHERE email = $1 OR mobile = $2`;
+
+      if (panNumber) {
+        query += ` OR pan_number = $3`;
+        values.push(panNumber);
+      }
+
+      const exists = await this.db.query(query, values);
+      if (exists.rows.length) {
+        throw new BadRequestException(
+          "User with this email, mobile, or PAN already exists",
+        );
+      }
+
+      // 2️⃣ Hash password
+      const passwordHash = await argon2.hash(password);
+
+      // 3️⃣ Generate OTP
+      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+      // 4️⃣ Insert user
+      const userRes = await this.db.query(
+        `
+      INSERT INTO users (
+        name,
+        email,
+        mobile,
+        pan_number,
+        password_hash,
+        verification_token,
+        verification_expires,
+        role_id
+      )
+      VALUES (
+        $1, $2, $3, $4, $5,
+        $6, NOW() + INTERVAL '10 minutes',
+        (SELECT id FROM roles WHERE name = 'user' LIMIT 1)
+      )
+      RETURNING id, name, email
+      `,
+        [name, email, mobile, panNumber ?? null, passwordHash, otp],
       );
 
-      // 2. Token not found → immediately throw error
-      if (!result.rows.length) {
-        throw new BadRequestException("Invalid or expired verification link");
+      const userId = userRes.rows[0].id;
+
+      // 🔥 5️⃣ CREATE PROFILE ROW (THIS WAS MISSING)
+      await this.db.query(
+        `INSERT INTO profile (user_id, created_at) VALUES ($1, NOW())`,
+        [userId],
+      );
+
+      // 6️⃣ Send OTP email
+      await this.emailService.sendVerificationOtpEmail(email, name, otp);
+
+      // 7️⃣ COMMIT
+      await this.db.query("COMMIT");
+
+      return {
+        success: true,
+        message: "OTP sent to email for verification",
+      };
+    } catch (error) {
+      // 🔁 ROLLBACK ON ANY FAILURE
+      await this.db.query("ROLLBACK");
+      throw error;
+    }
+  }
+
+  // NEW: Update PAN after verification
+  async updatePan(email: string, panNumber: string) {
+    // 1. Validate PAN uniqueness
+    const exists = await this.db.query(
+      `SELECT id FROM users WHERE pan_number = $1 AND email != $2`,
+      [panNumber, email],
+    );
+    if (exists.rows.length) {
+      throw new BadRequestException(
+        "PAN number already registered to another user",
+      );
+    }
+
+    // 2. Update the user
+    const result = await this.db.query(
+      `UPDATE users SET pan_number = $1 WHERE email = $2 RETURNING id`,
+      [panNumber, email],
+    );
+
+    if (!result.rows.length) {
+      throw new BadRequestException("User not found");
+    }
+
+    return { success: true, message: "PAN updated successfully" };
+  }
+
+  async verifyEmailOtp(email: string, token: string) {
+    try {
+      const user = await this.db.query(
+        `SELECT id, name, verification_token, verification_expires FROM users WHERE email = $1`,
+        [email],
+      );
+
+      if (!user.rows.length) {
+        throw new BadRequestException("User not found");
       }
 
-      const user = result.rows[0];
+      const userData = user.rows[0];
 
-      // 3. If user is already verified
-      if (user.email_verified) {
-        // Clear the verification token if it still exists
-        await this.db.query(
-          `UPDATE users SET verification_token = NULL, verification_expires = NULL WHERE id = $1`,
-          [user.id]
-        );
-        return {
-          message: "Email already verified",
-        };
+      if (userData.verification_token !== token) {
+        throw new BadRequestException("Invalid OTP");
       }
 
-      // 4. Token exists but expired
-      if (new Date() > user.verification_expires) {
-        throw new BadRequestException("Verification link has expired");
+      if (new Date() > userData.verification_expires) {
+        throw new BadRequestException("OTP has expired");
       }
 
-      // 5. Mark as verified
+      // 1. Mark email as verified and clear token
       await this.db.query(
         `UPDATE users SET email_verified = true, verification_token = NULL, verification_expires = NULL WHERE id = $1`,
-        [user.id]
+        [userData.id],
       );
+
+      // 2. TRIGGER THE SUCCESS EMAIL HERE
+      // Using the existing sendWelcomeEmail as a 'Verified' confirmation
+      await this.emailService.sendWelcomeEmail(email, userData.name);
 
       return { message: "Email verified successfully" };
     } catch (error) {
-      if (error instanceof Error) {
-        this.logger.error(`Email verification error: ${error.message}`);
-      } else {
-        this.logger.error(`Email verification error: ${String(error)}`);
-      }
+      this.logger.error(`Verification failed: ${error}`);
       throw error;
     }
+  }
+
+  async setPassword(userId: string, token: string, password: string) {
+    const result = await this.db.query(
+      `
+    SELECT id
+    FROM users
+    WHERE id = $1
+      AND password_setup_token = $2
+      AND password_setup_expires > NOW()
+    `,
+      [userId, token],
+    );
+
+    if (!result.rows.length) {
+      throw new BadRequestException("Invalid or expired password setup link");
+    }
+
+    const hashedPassword = await argon2.hash(password, {
+      type: argon2.argon2id,
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 1,
+    });
+
+    await this.db.query(
+      `
+    UPDATE users
+    SET password_hash = $1,
+        password_setup_token = NULL,
+        password_setup_expires = NULL,
+        updated_at = NOW()
+    WHERE id = $2
+    `,
+      [hashedPassword, userId],
+    );
+
+    return { message: "Password set successfully" };
+  }
+
+  async startRegistration(name: string, email: string) {
+    const existing = await this.db.query(
+      `SELECT id, email_verified FROM users WHERE email = $1`,
+      [email],
+    );
+
+    // Already verified → block
+    if (existing.rows.length && existing.rows[0].email_verified) {
+      throw new BadRequestException("Email already registered");
+    }
+
+    // Exists but not verified → resend email
+    if (existing.rows.length) {
+      return this.resendVerification(email);
+    }
+
+    // ✅ Generate verification token ONLY (no password)
+    const verificationToken = crypto.randomBytes(32).toString("hex");
+    const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    // ✅ Insert WITHOUT password_hash
+    const insert = await this.db.query(
+      `
+    INSERT INTO users (
+      name,
+      email,
+      password_hash,
+      email_verified,
+      role_id,
+      verification_token,
+      verification_expires
+    )
+    VALUES (
+      $1,
+      $2,
+      NULL,
+      false,
+      (SELECT id FROM roles WHERE name = 'user' LIMIT 1),
+      $3,
+      $4
+    )
+    RETURNING id
+    `,
+      [name, email, verificationToken, verificationExpires],
+    );
+
+    // ✅ Send verification email
+    await this.emailService.sendVerificationEmail(
+      email,
+      name,
+      verificationToken,
+    );
+
+    return { message: "Verification email sent" };
   }
 
   async resendVerification(email: string) {
     try {
       const user = await this.db.query(
         `SELECT id, name,email, email_verified FROM users WHERE email = $1`,
-        [email]
+        [email],
       );
       console.log(user, email);
 
@@ -273,7 +376,7 @@ export class AuthService {
 
       await this.db.query(
         `UPDATE users SET verification_token = $1, verification_expires = $2 WHERE id = $3`,
-        [verificationToken, verificationExpires, userData.id]
+        [verificationToken, verificationExpires, userData.id],
       );
 
       // Send verification email
@@ -281,10 +384,10 @@ export class AuthService {
         .sendVerificationEmail(
           userData?.email,
           userData.name,
-          verificationToken
+          verificationToken,
         )
         .catch((err) =>
-          this.logger.warn(`Failed to send verification email: ${err.message}`)
+          this.logger.warn(`Failed to send verification email: ${err.message}`),
         );
 
       return { message: "Verification email sent successfully" };
@@ -298,65 +401,51 @@ export class AuthService {
     }
   }
   async getUserStatus(email: string) {
-    try {
-      const user = await this.db.query(
-        `SELECT 
-        id, 
-        name, 
-        email, 
-        role, 
-        email_verified, 
-        password_hash,
-        verification_token,
-        verification_expires,
-        created_at,
-        updated_at
-       FROM users WHERE email = $1 LIMIT 1`,
-        [email]
-      );
+    const user = await this.db.query(
+      `
+    SELECT 
+      u.id,
+      u.name,
+      u.email,
+      r.name AS role,
+      u.email_verified,
+      u.password_hash,
+      u.created_at,
+      u.updated_at
+    FROM users u
+    LEFT JOIN roles r ON r.id = u.role_id
+    WHERE u.email = $1
+    LIMIT 1
+    `,
+      [email],
+    );
 
-      if (!user.rows.length) {
-        throw new BadRequestException("User not found");
-      }
-
-      const userData = user.rows[0];
-
-      // Determine admin approval status based on password_hash presence
-      // For students: if password_hash exists, admin has approved and set password
-      // For admin: always considered approved
-      const adminApproved =
-        userData.role === "admin" ? true : !!userData.password_hash;
-
-      // Check if verification token is expired
-      const isVerificationExpired =
-        userData.verification_expires &&
-        new Date() > userData.verification_expires;
-
-      return {
-        email: userData.email,
-        name: userData.name,
-        email_verified: userData.email_verified,
-        admin_approved: adminApproved,
-        has_password: !!userData.password_hash,
-        role: userData.role,
-        is_verification_expired: isVerificationExpired,
-        created_at: userData.created_at,
-        updated_at: userData.updated_at,
-      };
-    } catch (error) {
-      if (error instanceof Error) {
-        this.logger.error(`Get user status error: ${error.message}`);
-      } else {
-        this.logger.error(`Get user status error: ${String(error)}`);
-      }
-      throw error;
+    if (!user.rows.length) {
+      throw new BadRequestException("User not found");
     }
+
+    const userData = user.rows[0];
+
+    const adminApproved =
+      userData.role === "admin" ? true : !!userData.password_hash;
+
+    return {
+      email: userData.email,
+      name: userData.name,
+      email_verified: userData.email_verified,
+      admin_approved: adminApproved,
+      has_password: !!userData.password_hash,
+      role: userData.role,
+      created_at: userData.created_at,
+      updated_at: userData.updated_at,
+    };
   }
+
   async forgotPassword(email: string) {
     try {
       const user = await this.db.query(
         `SELECT id, name, email, password_hash FROM users WHERE email = $1`,
-        [email]
+        [email],
       );
 
       if (!user.rows.length) {
@@ -370,7 +459,7 @@ export class AuthService {
       // Block if password not yet created
       if (!userData.password_hash) {
         throw new UnauthorizedException(
-          "Your password will be generated once the admin assigns your test.You cannot reset it untill."
+          "Your password will be generated once the admin assigns your test.You cannot reset it untill.",
         );
       }
 
@@ -380,13 +469,13 @@ export class AuthService {
 
       await this.db.query(
         `UPDATE users SET reset_token = $1, reset_token_expires = $2 WHERE id = $3`,
-        [resetToken, resetTokenExpires, userData.id]
+        [resetToken, resetTokenExpires, userData.id],
       );
 
       await this.emailService.sendPasswordResetEmail(
         userData.email,
         userData.name,
-        resetToken
+        resetToken,
       );
 
       return { message: "Password reset link sent to your email" };
@@ -404,7 +493,7 @@ export class AuthService {
     try {
       const user = await this.db.query(
         `SELECT id,password_hash, reset_token_expires FROM users WHERE reset_token = $1`,
-        [token]
+        [token],
       );
 
       if (!user.rows.length) {
@@ -416,7 +505,7 @@ export class AuthService {
       // Ensure student actually has a password
       if (!userData.password_hash) {
         throw new UnauthorizedException(
-          "Password is not set yet. Please wait for admin to assign your test.You cannot reset it untill."
+          "Password is not set yet. Please wait for admin to assign your test.You cannot reset it untill.",
         );
       }
 
@@ -437,7 +526,7 @@ export class AuthService {
       // Update password and clear reset token
       await this.db.query(
         `UPDATE users SET password_hash = $1, reset_token = NULL, reset_token_expires = NULL WHERE id = $2`,
-        [hashedPassword, userData.id]
+        [hashedPassword, userData.id],
       );
 
       return { message: "successfully" };

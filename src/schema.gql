@@ -6,8 +6,25 @@ type UserType {
   id: Int!
   name: String!
   email: String!
-  role: String!
+  mobile: String
+  role_id: Int
+  role_name: String
+  permissions: String
+  legacy_user_flag: Boolean!
+  registration_source: String
+  mobile_verified: Boolean
+  pan_number: String
+  device_id: String
+  last_login_at: DateTime
+  login_count: Int
   created_at: DateTime!
+  updated_at: DateTime
+  email_verified: Boolean
+  hasPassword: Boolean!
+  can_login: Boolean!
+  has_profile: Boolean!
+  referral_code: String
+  individual_no: String!
 }
 
 """
@@ -16,18 +33,29 @@ A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date
 scalar DateTime
 
 type ProfileType {
-  studentId: Int!
-  firstName: String!
-  lastName: String!
-  dateOfBirth: String
+  id: Int!
+  user_id: Int!
+  name: String
+  email: String
+  mobile: String
+  pan_number: String
+  address: String
+  city: String
+  state: String
+  country: String
+  pincode: String
+  dob: String
   gender: String
-  contactNumber: String
-  schoolName: String
-  board: String
-  class: String
-  yearOfPassing: Int
-  preferredCourse: String
-  targetExamYear: Int
+  profile_picture: String
+  marital_status: String
+  nationality: String
+  membership_type: String
+  plan_id: Int
+  plan_validity: DateTime
+  crypto_wallet: String
+  crypto_exchange: String
+  wallet_locked: Boolean!
+  exchange_locked: Boolean!
 }
 
 type Blog {
@@ -62,12 +90,127 @@ type DeleteResponseDto {
   message: String
 }
 
+type planType {
+  id: Int!
+  name: String!
+  type: String!
+  price: Float!
+  validity_months: Int!
+  is_active: Boolean!
+  created_at: DateTime!
+  updated_at: DateTime!
+}
+
+type PaymentType {
+  id: Int!
+  user_id: Int!
+  plan_id: Int!
+  amount: Float!
+  payment_method: String!
+  status: String!
+  invoice_link: String
+  created_at: DateTime!
+  updated_at: DateTime!
+  user_name: String
+  user_email: String
+  plan_name: String
+  plan_type: String
+}
+
+type PaymentStatsType {
+  status: String!
+  count: Int!
+  total_amount: Float!
+}
+
+type AuditLogType {
+  id: Int!
+  admin_id: Int!
+  action: String!
+  target_user_id: Int
+  details: JSON
+  created_at: DateTime!
+  admin_name: String
+  admin_email: String
+  target_user_name: String
+  target_user_email: String
+}
+
+"""
+The `JSON` scalar type represents JSON values as specified by [ECMA-404](http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-404.pdf).
+"""
+scalar JSON
+
+type AuditLogsResponseType {
+  logs: [AuditLogType!]!
+  total: Int!
+  page: Int!
+  limit: Int!
+  totalPages: Int!
+}
+
+type AuditLogStatsType {
+  date: String!
+  count: Int!
+}
+
+type ActiveAdminType {
+  admin_id: Int!
+  admin_name: String!
+  admin_email: String!
+  action_count: Int!
+}
+
+type TicketType {
+  id: Int!
+  user_id: Int!
+  subject: String!
+  description: String!
+  category: String
+  status: String!
+  priority: String!
+  assigned_admin: Int
+  created_at: DateTime!
+  updated_at: DateTime!
+  user_name: String
+  user_email: String
+  admin_name: String
+  admin_email: String
+}
+
+type TicketCommentType {
+  id: Int!
+  ticket_id: Int!
+  user_id: Int!
+  comment: String!
+  created_at: DateTime!
+  user_name: String
+  user_email: String
+}
+
 type Query {
   users: [UserType!]!
   user(id: Float!): UserType!
-  studentProfile: ProfileType
+  userProfile: ProfileType
+  allUserProfiles: [ProfileType!]!
   blogs: [Blog!]!
   blog(slug: String!): Blog!
+  plans(active: Boolean): [planType!]!
+  plan(id: Int!): planType!
+  payments(userId: Int, status: String): [PaymentType!]!
+  myPayments(status: String): [PaymentType!]!
+  payment(id: Int!): PaymentType!
+  paymentStats: [PaymentStatsType!]!
+  auditLogs(adminId: Int, targetUserId: Int, action: String, startDate: DateTime, endDate: DateTime, page: Int, limit: Int): AuditLogsResponseType!
+  recentAuditLogs(days: Int): [AuditLogType!]!
+  auditLogStats(days: Int): [AuditLogStatsType!]!
+  mostActiveAdmins(days: Int): [ActiveAdminType!]!
+  auditLogsByAdmin(adminId: Int!, page: Int, limit: Int): AuditLogsResponseType!
+  auditLogsByTargetUser(targetUserId: Int!, page: Int, limit: Int): AuditLogsResponseType!
+  tickets: [TicketType!]!
+  myTickets: [TicketType!]!
+  ticket(id: Int!): TicketType!
+  getTicketComments(ticket_id: Int!): [TicketCommentType!]!
 }
 
 type Mutation {
@@ -78,8 +221,11 @@ type Mutation {
   deleteUser(id: Float!): Boolean!
   createProfile(input: ProfileInput!): ProfileType!
   updateProfile(input: ProfileInput!): ProfileType!
-  createOrUpdateProfileById(studentId: Float!, input: ProfileInput!): ProfileType!
-  updateProfileById(studentId: Float!, input: ProfileInput!): ProfileType!
+  upsertProfile(input: ProfileInput!): ProfileType!
+  createOrUpdateProfileById(userId: Float!, input: ProfileInput!): ProfileType!
+  updateProfileById(userId: Float!, input: ProfileInput!): ProfileType!
+  deleteProfile: Boolean!
+  deleteProfileById(userId: Float!): Boolean!
   createBlog(input: BlogInput!): Blog!
   updateBlog(slug: String!, input: BlogInput!): Blog!
   deleteBlog(slug: String!): Boolean!
@@ -87,34 +233,48 @@ type Mutation {
   uploadDocument(file: Upload!, type: String): UploadResponseDto!
   deleteUploadedFile(filename: String!, type: String! = "resumes"): DeleteResponseDto!
   updateFile(filename: String!, type: String!, file: Upload!): UploadResponseDto!
+  createplan(data: CreateplanInput!): planType!
+  updateplan(id: Int!, data: UpdateplanInput!): planType!
+  deleteplan(id: Int!): planType!
+  toggleplanActive(id: Int!): planType!
+  createPayment(data: CreatePaymentInput!): PaymentType!
+  updatePayment(id: Int!, data: UpdatePaymentInput!): PaymentType!
+  updatePaymentStatus(id: Int!, status: String!): PaymentType!
+  createTicket(data: CreateTicketInput!): TicketType!
+  updateTicket(id: Int!, data: UpdateTicketInput!): TicketType!
+  addTicketComment(ticket_id: Int!, comment: String!): TicketCommentType!
 }
 
 input UpdateUserInput {
-  name: String!
-  email: String!
-  password: String!
-  role: String!
+  name: String
+  email: String
+  mobile: String
+  password: String
+  legacy_user_flag: Boolean
 }
 
 input CreateUserInput {
-  name: String!
+  name: String
   email: String!
+  mobile: String
   password: String!
-  role: String
+  role_id: Float
+  legacy_user_flag: Boolean
+  registration_source: String
+  referral_code: String
 }
 
 input ProfileInput {
-  firstName: String!
-  lastName: String!
-  dateOfBirth: String
-  gender: String
-  contactNumber: String
-  schoolName: String
-  board: String
-  class: String
-  yearOfPassing: Int
-  preferredCourse: String
-  targetExamYear: Int
+  address: String
+  city: String
+  state: String
+  country: String
+  pincode: String
+  membership_type: String
+  plan_id: Float
+  plan_validity: DateTime
+  crypto_wallet: String
+  crypto_exchange: String
 }
 
 input BlogInput {
@@ -135,3 +295,54 @@ input BlogInput {
 
 """The `Upload` scalar type represents a file upload."""
 scalar Upload
+
+input CreateplanInput {
+  name: String!
+  type: String!
+  price: Float!
+  validity_months: Int!
+  is_active: Boolean
+}
+
+input UpdateplanInput {
+  name: String
+  type: String
+  price: Float
+  validity_months: Int
+  is_active: Boolean
+}
+
+input CreatePaymentInput {
+  user_id: Int!
+  plan_id: Int!
+  amount: Float!
+  payment_method: String!
+  invoice_link: String
+  status: String
+}
+
+input UpdatePaymentInput {
+  user_id: Int
+  plan_id: Int
+  amount: Float
+  payment_method: String
+  status: String
+  invoice_link: String
+}
+
+input CreateTicketInput {
+  user_id: Int!
+  subject: String!
+  description: String!
+  category: String
+  priority: String
+}
+
+input UpdateTicketInput {
+  subject: String
+  description: String
+  category: String
+  status: String
+  priority: String
+  assigned_admin: Int
+}

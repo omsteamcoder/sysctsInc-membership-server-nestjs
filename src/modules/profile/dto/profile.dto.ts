@@ -8,8 +8,8 @@ export class ProfileDto {
   pincode?: string;
 
   membership_type?: string; // Normal / Freelance / Legacy1000
-  package_id?: number;
-  package_validity?: Date;
+  plan_id?: number;
+  plan_validity?: Date;
 
   crypto_wallet?: string;
   crypto_exchange?: string;

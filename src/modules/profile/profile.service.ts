@@ -2,262 +2,300 @@ import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { PostgresService } from "../../db/postgres.service";
 import { RedisCacheService } from "../../common/redis-cache.service";
 
+export interface ProfileData {
+  // User table fields
+  id: number;
+  name: string;
+  email: string;
+  mobile: string;
+  pan_number: string;
+  whatsapp_number?: string;
+
+  // Profile table fields
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  pincode?: string;
+  dob?: string;
+  gender?: string;
+  profile_picture?: string;
+  marital_status?: string;
+  nationality?: string;
+  crypto_wallet?: string;
+  crypto_exchange?: string;
+  wallet_locked?: boolean;
+  exchange_locked?: boolean;
+  membership_type?: string;
+  plan_id?: number;
+  plan_validity?: string;
+
+  // Calculated/computed fields
+  is_membership_active?: boolean;
+  role_name?: string;
+  email_verified?: boolean;
+  mobile_verified?: boolean;
+  legacy_user_flag?: boolean;
+}
+
 @Injectable()
 export class ProfileService {
   private readonly logger = new Logger(ProfileService.name);
+  private readonly FULL_PROFILE_SQL = `
+  SELECT 
+    -- User fields
+    u.id,
+    u.name,
+    u.email,
+    u.mobile,
+    u.pan_number,
+    u.whatsapp_number,
+    u.email_verified,
+    u.mobile_verified,
+    u.legacy_user_flag,
+    u.created_at,
+    u.updated_at,
+    
+    -- Role
+    r.name as role_name,
+    
+    -- Profile fields
+    COALESCE(p.address, '') as address,
+    COALESCE(p.city, '') as city,
+    COALESCE(p.state, '') as state,
+    COALESCE(p.country, 'India') as country,
+    COALESCE(p.pincode, '') as pincode,
+    p.dob as dob,
+    COALESCE(p.gender, '') as gender,
+    COALESCE(p.profile_picture, '') as profile_picture,
+    COALESCE(p.marital_status, '') as marital_status,
+    COALESCE(p.nationality, 'Indian') as nationality,
+    COALESCE(p.crypto_wallet, '') as crypto_wallet,
+    COALESCE(p.crypto_exchange, '') as crypto_exchange,
+    COALESCE(p.wallet_locked, false) as wallet_locked,
+    COALESCE(p.exchange_locked, false) as exchange_locked,
+    COALESCE(p.membership_type, '') as membership_type,
+    COALESCE(p.plan_id, 0) as plan_id,
+    p.plan_validity as plan_validity,
 
+    CASE 
+      WHEN p.plan_validity IS NOT NULL AND p.plan_validity > NOW()
+      THEN true
+      ELSE false
+    END as is_membership_active
+
+  FROM users u
+  LEFT JOIN roles r ON u.role_id = r.id
+  LEFT JOIN profile p ON u.id = p.user_id
+  WHERE u.id = $1
+`;
+  // Define all profile fields for consistency across methods
+  private readonly profileFields = [
+    "address",
+    "city",
+    "state",
+    "country",
+    "pincode",
+    "membership_type",
+    "plan_id",
+    "plan_validity",
+    "crypto_wallet",
+    "crypto_exchange",
+    "dob",
+    "gender",
+    "profile_picture",
+    "marital_status",
+    "nationality",
+    "wallet_locked",
+    "exchange_locked",
+  ];
+  private async getFullProfileFresh(userId: number): Promise<ProfileData> {
+    const result = await this.db.query(this.FULL_PROFILE_SQL, [userId]);
+
+    if (result.rows.length === 0) {
+      throw new NotFoundException("User not found");
+    }
+
+    const profile = result.rows[0];
+
+    if (profile.dob) {
+      profile.dob = new Date(profile.dob).toISOString().split("T")[0];
+    }
+
+    if (profile.plan_validity) {
+      profile.plan_validity = new Date(
+        profile.plan_validity,
+      ).toISOString();
+    }
+
+    return profile;
+  }
+
+private async invalidateProfileCache(userId: number) {
+  await this.cache.del(`full_profile:${userId}`);
+}
+  private readonly userFields = ["mobile", "pan_number", "whatsapp_number"];
   constructor(
     private readonly db: PostgresService,
-    private readonly cache: RedisCacheService
+    private readonly cache: RedisCacheService,
   ) {}
 
+async getFullProfile(userId: number): Promise<ProfileData> {
+  const cacheKey = `full_profile:${userId}`;
+
+  const cached = await this.cache.get(cacheKey);
+  if (cached) return cached;
+
+  const fresh = await this.getFullProfileFresh(userId);
+  await this.cache.set(cacheKey, fresh, 300);
+  return fresh;
+}
+
+async updateProfile(
+  userId: number,
+  updateData: Partial<ProfileData>,
+): Promise<ProfileData> {
+  return this.createOrUpdate(userId, updateData);
+}
   async getByUserId(userId: number) {
-    const cacheKey = `user_profile:${userId}`;
-
-    try {
-      // Try to fetch from cache
-      const cached = await this.cache.get(cacheKey);
-      if (cached) {
-        this.logger.debug(`Cache HIT for ${cacheKey}`);
-        return cached;
-      }
-
-      // Fetch from DB with user details
-      const res = await this.db.query(
-        `SELECT 
-          p.*,
-          u.full_name,
-          u.email,
-          u.mobile,
-          u.role_id,
-          r.name as role_name,
-          u.legacy_user_flag
-        FROM profile p
-        LEFT JOIN users u ON p.user_id = u.id
-        LEFT JOIN roles r ON u.role_id = r.id
-        WHERE p.user_id = $1`,
-        [userId]
-      );
-
-      if (!res.rows[0]) {
-        // Return minimal profile if not exists
-        const userRes = await this.db.query(
-          `SELECT 
-            u.full_name,
-            u.email,
-            u.mobile,
-            u.role_id,
-            r.name as role_name,
-            u.legacy_user_flag
-          FROM users u
-          LEFT JOIN roles r ON u.role_id = r.id
-          WHERE u.id = $1`,
-          [userId]
-        );
-
-        if (!userRes.rows[0]) {
-          throw new NotFoundException(`User with ID ${userId} not found`);
-        }
-
-        const minimalProfile = {
-          user_id: userId,
-          ...userRes.rows[0],
-          address: null,
-          city: null,
-          state: null,
-          country: null,
-          pincode: null,
-          membership_type: null,
-          package_id: null,
-          package_validity: null,
-          crypto_wallet: null,
-          crypto_exchange: null,
-          created_at: null,
-          updated_at: null,
-        };
-
-        // Store in cache
-        await this.cache.set(cacheKey, minimalProfile, 300);
-        return minimalProfile;
-      }
-
-      // Store in cache
-      await this.cache.set(cacheKey, res.rows[0], 300);
-      this.logger.debug(`Cache SET for ${cacheKey}`);
-
-      return res.rows[0];
-    } catch (error) {
-      this.logger.error(`Error in ProfileService.getByUserId(${userId}):`, error);
-      throw error;
-    }
+    return this.getFullProfile(userId);
   }
 
-  async createOrUpdate(userId: number, data: any) {
-    try {
-      // Check if user exists
-      const userCheck = await this.db.query(
-        `SELECT id FROM users WHERE id = $1`,
-        [userId]
-      );
+async createOrUpdate(userId: number, data: Partial<ProfileData>) {
+  const client = await this.db.getClient();
 
-      if (userCheck.rows.length === 0) {
-        throw new NotFoundException(`User with ID ${userId} not found`);
+  try {
+    await client.query("BEGIN");
+
+    /* =======================
+       1️⃣ UPDATE USERS TABLE
+    ======================== */
+    const userUpdateData: Record<string, any> = {};
+    this.userFields.forEach((field) => {
+      if (data[field] !== undefined) {
+        userUpdateData[field] = data[field];
       }
+    });
 
-      // Prepare data for upsert - REMOVED educational fields
-      const fields = [
-        'address', 'city', 'state', 'country', 'pincode',
-        'membership_type', 'package_id', 'package_validity',
-        'crypto_wallet', 'crypto_exchange'
-      ];
+    if (Object.keys(userUpdateData).length > 0) {
+      const keys = Object.keys(userUpdateData);
+      const values = keys.map((k) => userUpdateData[k]);
 
-      const values: any[] = [userId];
-      const updateParts: string[] = [];
-      let paramCount = 2;
+      const setClause = keys
+        .map((k, i) => `${k} = $${i + 1}`)
+        .join(", ");
 
-      fields.forEach(field => {
-        if (data[field] !== undefined) {
-          values.push(data[field]);
-          updateParts.push(`${field} = $${paramCount}`);
-          paramCount++;
-        } else {
-          values.push(null);
-        }
-      });
-
-      // Build SQL for upsert
-      const sql = `
-        INSERT INTO profile (user_id, ${fields.join(', ')})
-        VALUES ($1, ${fields.map((_, i) => `$${i + 2}`).join(', ')})
-        ON CONFLICT (user_id) DO UPDATE
-        SET ${updateParts.join(', ')}, updated_at = NOW()
-        RETURNING *
-      `;
-
-      const res = await this.db.query(sql, values);
-
-      // Clear cache
-      await this.cache.del(`user_profile:${userId}`);
-
-      this.logger.log(`Profile for user ${userId} updated successfully`);
-      return res.rows[0];
-    } catch (error) {
-      this.logger.error(`Error in ProfileService.createOrUpdate(${userId}):`, error);
-      throw error;
+      await client.query(
+        `
+        UPDATE users
+        SET ${setClause}, updated_at = NOW()
+        WHERE id = $${keys.length + 1}
+        `,
+        [...values, userId],
+      );
     }
+
+    /* =======================
+       2️⃣ UPSERT PROFILE TABLE
+    ======================== */
+    const profileUpdateData: Record<string, any> = {};
+    this.profileFields.forEach((field) => {
+      if (data[field] !== undefined) {
+        profileUpdateData[field] = data[field];
+      }
+    });
+
+    if (Object.keys(profileUpdateData).length > 0) {
+      const keys = Object.keys(profileUpdateData);
+      const values = keys.map((k) => profileUpdateData[k]);
+
+      const insertCols = ["user_id", ...keys];
+      const insertVals = [userId, ...values];
+
+      const placeholders = insertCols
+        .map((_, i) => `$${i + 1}`)
+        .join(", ");
+
+      const updateSet = keys
+        .map((k, i) => `${k} = $${i + 2}`)
+        .join(", ");
+
+      await client.query(
+        `
+        INSERT INTO profile (${insertCols.join(", ")})
+        VALUES (${placeholders})
+        ON CONFLICT (user_id)
+        DO UPDATE SET ${updateSet}, updated_at = NOW()
+        `,
+        insertVals,
+      );
+    }
+
+    await client.query("COMMIT");
+
+    /* =======================
+       3️⃣ CACHE SAFE RETURN
+    ======================== */
+    await this.invalidateProfileCache(userId);
+
+    const fresh = await this.getFullProfileFresh(userId);
+    await this.cache.set(`full_profile:${userId}`, fresh, 300);
+
+    return fresh;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    this.logger.error(`Error updating profile for user ${userId}`, error);
+    throw error;
+  } finally {
+    client.release();
   }
+}
 
   async update(userId: number, data: any) {
-    try {
-      // Check if profile exists
-      const profileCheck = await this.db.query(
-        `SELECT 1 FROM profile WHERE user_id = $1`,
-        [userId]
-      );
-
-      if (profileCheck.rows.length === 0) {
-        // Create profile if not exists
-        return this.createOrUpdate(userId, data);
-      }
-
-      const fields = Object.keys(data).filter(key => data[key] !== undefined);
-      
-      if (fields.length === 0) {
-        return this.getByUserId(userId);
-      }
-
-      const params: any[] = [];
-      const setStr = fields
-        .map((field, idx) => {
-          params.push(data[field]);
-          return `${field}=$${idx + 1}`;
-        })
-        .join(',');
-
-      params.push(userId);
-
-      const query = `
-        UPDATE profile 
-        SET ${setStr}, updated_at = NOW() 
-        WHERE user_id = $${fields.length + 1} 
-        RETURNING *
-      `;
-
-      const res = await this.db.query(query, params);
-      
-      // Clear cache
-      await this.cache.del(`user_profile:${userId}`);
-
-      this.logger.log(`Profile for user ${userId} updated successfully`);
-      return res.rows[0];
-    } catch (error) {
-      this.logger.error(`Error in ProfileService.update(${userId}):`, error);
-      throw error;
-    }
+    // The createOrUpdate logic handles the 'upsert' safely
+    return this.createOrUpdate(userId, data);
   }
 
   async delete(userId: number) {
-    try {
-      await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
-      
-      // Clear cache
-      await this.cache.del(`user_profile:${userId}`);
-
-      this.logger.log(`Profile for user ${userId} deleted successfully`);
-      return { deleted: true, user_id: userId };
-    } catch (error) {
-      this.logger.error(`Error in ProfileService.delete(${userId}):`, error);
-      throw error;
-    }
+    await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
+    await this.invalidateProfileCache(userId);
+    return { deleted: true, user_id: userId };
   }
 
   async getAllWithProfiles() {
-    try {
-      const res = await this.db.query(`
-        SELECT 
-          u.id as user_id,
-          u.full_name,
-          u.email,
-          u.mobile,
-          u.role_id,
-          r.name as role_name,
-          u.legacy_user_flag,
-          u.created_at as user_created,
-          p.*
-        FROM users u
-        LEFT JOIN roles r ON u.role_id = r.id
-        LEFT JOIN profile p ON u.id = p.user_id
-        ORDER BY u.id
-      `);
+    const cacheKey = "profiles:all";
+    const cached = await this.cache.get(cacheKey);
+    if (cached) return cached;
 
-      return res.rows.map(row => ({
-        user_id: row.user_id,
-        user_info: {
-          full_name: row.full_name,
-          email: row.email,
-          mobile: row.mobile,
-          role: row.role_name,
-          legacy_user: row.legacy_user_flag,
-          created_at: row.user_created,
-        },
-        profile: {
-          address: row.address,
-          city: row.city,
-          state: row.state,
-          country: row.country,
-          pincode: row.pincode,
-          membership_type: row.membership_type,
-          package_id: row.package_id,
-          package_validity: row.package_validity,
-          crypto_wallet: row.crypto_wallet,
-          crypto_exchange: row.crypto_exchange,
-          created_at: row.created_at,
-          updated_at: row.updated_at,
-        }
-      }));
-    } catch (error) {
-      this.logger.error("Error in ProfileService.getAllWithProfiles():", error);
-      throw error;
-    }
+    const res = await this.db.query(`
+      SELECT 
+        u.id as user_id, u.name, u.email, u.mobile, u.role_id,
+        r.name as role_name, u.legacy_user_flag, u.created_at as user_created,
+        p.*
+      FROM users u
+      LEFT JOIN roles r ON u.role_id = r.id
+      LEFT JOIN profile p ON u.id = p.user_id
+      ORDER BY u.id
+    `);
+
+    const mapped = res.rows.map((row) => ({
+      user_id: row.user_id,
+      user_info: {
+        name: row.name,
+        email: row.email,
+        mobile: row.mobile,
+        role: row.role_name,
+        legacy_user: row.legacy_user_flag,
+        created_at: row.user_created,
+      },
+      profile: {
+        ...row,
+        id: undefined, // remove joined IDs to avoid confusion
+        user_id: undefined,
+      },
+    }));
+
+    await this.cache.set(cacheKey, mapped, 60);
+    return mapped;
   }
 }

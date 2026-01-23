@@ -20,9 +20,24 @@ export class DashboardController {
     return this.dashboardService.getRecentActivities();
   }
 
-  @Get("application-stats")
-  getApplicationStats() {
-    return this.dashboardService.getApplicationStats();
+  @Get("payment-stats")
+  getPaymentStats() {
+    return this.dashboardService.getPaymentsStats(); // Using renamed method
+  }
+
+  @Get("ticket-stats")
+  getTicketStats() {
+    return this.dashboardService.getTicketStats();
+  }
+
+  @Get("membership-stats")
+  getMembershipStats() {
+    return this.dashboardService.getMembershipStats();
+  }
+
+  @Get("user-growth")
+  getUserGrowthStats() {
+    return this.dashboardService.getUserGrowthStats();
   }
 
   @Get("system-health")
@@ -32,21 +47,29 @@ export class DashboardController {
 
   @Get("quick-stats")
   async getQuickStats() {
-    const [stats, activities, appStats, testStats, recentTests] =
-      await Promise.all([
-        this.dashboardService.getDashboardStats(),
-        this.dashboardService.getRecentActivities(),
-        this.dashboardService.getApplicationStats(),
-        this.dashboardService.getTestStats(),
-        this.dashboardService.getRecentTestActivity(),
-      ]);
+    const [
+      stats, 
+      activities, 
+      paymentStats, 
+      ticketStats, 
+      membershipStats,
+      recentTickets
+    ] = await Promise.all([
+      this.dashboardService.getDashboardStats(),
+      this.dashboardService.getRecentActivities(),
+      this.dashboardService.getPaymentStats(),
+      this.dashboardService.getTicketStats(),
+      this.dashboardService.getMembershipStats(),
+      this.dashboardService.getRecentTicketActivity(),
+    ]);
 
     return {
       overview: stats,
-      recentActivities: activities.slice(0, 8),
-      applicationStats: appStats,
-      testStats,
-      recentTests,
+      recentActivities: activities.slice(0, 10),
+      paymentStats,
+      ticketStats,
+      membershipStats,
+      recentTickets,
       timestamp: new Date().toISOString(),
     };
   }

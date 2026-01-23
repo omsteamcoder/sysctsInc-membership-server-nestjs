@@ -40,13 +40,13 @@ export class UsersResolver {
     }
 
     const createData = {
-      full_name: data.full_name || data.email.split('@')[0], // Use email prefix as fallback
+      name: data.name || data.email.split("@")[0], // Use email prefix as fallback
       email: data.email,
       mobile: data.mobile || undefined,
       password: data.password,
       role_id: data.role_id || undefined,
       legacy_user_flag: data.legacy_user_flag || false,
-      registration_source: data.registration_source || 'web',
+      registration_source: data.registration_source || "web",
     };
 
     return this.usersService.create(createData);
@@ -57,7 +57,7 @@ export class UsersResolver {
   @Roles("admin")
   async enableUser(
     @Args("id") id: number,
-    @Args("temporaryPassword", { nullable: true }) temporaryPassword?: string
+    @Args("temporaryPassword", { nullable: true }) temporaryPassword?: string,
   ) {
     return this.usersService.enableUser(id, temporaryPassword);
   }

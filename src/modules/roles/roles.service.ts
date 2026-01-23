@@ -112,9 +112,8 @@ export class RolesService {
         [data.name, data.description || '', permissionsJson]
       );
 
-      // Invalidate cache
-      await this.cache.del('roles:all');
-      await this.cache.del(`roles:{"name":"${data.name}"}`);
+await this.cache.delPattern('roles:*');
+
 
       this.logger.log(`Role '${data.name}' created successfully`);
       return res.rows[0];
@@ -196,7 +195,6 @@ export class RolesService {
       // Invalidate cache
       await Promise.all([
         this.cache.del(`role:${id}`),
-        this.cache.del('roles:all'),
         this.cache.delPattern('roles:*'), // Clear all role cache patterns
       ]);
 
@@ -249,7 +247,6 @@ export class RolesService {
       // Invalidate cache
       await Promise.all([
         this.cache.del(`role:${id}`),
-        this.cache.del('roles:all'),
         this.cache.delPattern('roles:*'),
       ]);
 

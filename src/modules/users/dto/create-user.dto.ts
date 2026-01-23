@@ -2,7 +2,7 @@ import { IsEmail, IsString, IsOptional, IsBoolean, IsNumber } from 'class-valida
 
 export class CreateUserDto {
   @IsString()
-  full_name?: string;
+  name?: string;
 
   @IsEmail()
   email?: string;
@@ -25,4 +25,8 @@ export class CreateUserDto {
   @IsOptional()
   @IsString()
   registration_source?: string;
+
+  @IsOptional()
+  @IsString()
+  referral_code?: string;
 }

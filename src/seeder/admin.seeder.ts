@@ -33,9 +33,9 @@ async function seedAdmin() {
 
   // Insert admin
   const res = await db.query(
-    `INSERT INTO users (full_name, email, password, role_id, created_at, updated_at)
+    `INSERT INTO users (name, email, password, role_id, created_at, updated_at)
      VALUES ($1, $2, $3, $4, NOW(), NOW())
-     RETURNING id, full_name, email, role_id`,
+     RETURNING id, name, email, role_id`,
     [adminFullName, adminEmail, hashedPassword, roleId]
   );
 

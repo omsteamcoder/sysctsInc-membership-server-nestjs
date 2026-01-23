@@ -17,7 +17,10 @@ import { PerformanceMiddleware } from "./common/performance.middleware";
 import { ImageOptimizationMiddleware } from "common/image-optimization.middleware";
 import { DatabaseModule } from "./db/database.module";
 import { CacheModule } from "./common/cache.module";
-
+import { plansModule } from "modules/plans/plan.module";
+import { PaymentsModule } from "modules/payments/payments.module";
+import { TicketsModule } from "modules/tickets/tickets.module";
+import { AuditLogsModule } from "modules/audit-logs/audit-logs.module";
 @Module({
   imports: [
     // 👇 Import your global infrastructure modules here
@@ -50,6 +53,10 @@ import { CacheModule } from "./common/cache.module";
     ImageOptimizationModule,
     UploadModule,
     DashboardModule,
+        plansModule,
+    PaymentsModule,
+    TicketsModule,
+    AuditLogsModule,
     // GraphQL setup
     ScheduleModule.forRoot(),
     GraphQLModule.forRoot<ApolloDriverConfig>({

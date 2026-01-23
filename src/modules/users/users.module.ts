@@ -7,7 +7,7 @@ import { ProfileModule } from '../profile/profile.module';
 import { RolesModule } from '../roles/roles.module';
 
 @Module({
-  imports: [EmailModule, ProfileModule, RolesModule],
+  imports: [EmailModule, ProfileModule, RolesModule,EmailModule],
   controllers: [UsersController],
   providers: [
     UsersService, 
