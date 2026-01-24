@@ -753,20 +753,26 @@ WHERE u.id = $1
         throw new BadRequestException("Cannot delete admin users");
       }
 
-      // 1️⃣ Delete profile first (FK-safe)
+      // Soft-delete user instead of hard delete
+      await this.db.query(
+        `UPDATE users
+       SET legacy_user_flag = TRUE,
+           is_active = FALSE,
+           updated_at = NOW()
+       WHERE id = $1`,
+        [id],
+      );
+
+      // Optional: delete profile if you really want
       await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [id]);
 
-      // 2️⃣ Delete user
-      await this.db.query(`DELETE FROM users WHERE id = $1`, [id]);
-
-      // 3️⃣ Commit
       await this.db.query("COMMIT");
 
-      // 4️⃣ Cache cleanup
+      // Invalidate cache
       await this.invalidateUsersCache(id);
 
       this.logger.log(
-        `🗑️ User ${id} and profile deleted in ${Date.now() - startTime}ms`,
+        `🗑️ User ${id} soft-deleted in ${Date.now() - startTime}ms`,
       );
 
       return { deleted: true };
@@ -776,6 +782,7 @@ WHERE u.id = $1
       throw error;
     }
   }
+
   private async parseExcel(
     input: Buffer | Uint8Array | ArrayBuffer,
   ): Promise<any[]> {

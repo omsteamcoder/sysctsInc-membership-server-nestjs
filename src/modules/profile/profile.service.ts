@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException,BadRequestException } from "@nestjs/common";
 import { PostgresService } from "../../db/postgres.service";
 import { RedisCacheService } from "../../common/redis-cache.service";
 
@@ -123,133 +123,125 @@ export class ProfileService {
     }
 
     if (profile.plan_validity) {
-      profile.plan_validity = new Date(
-        profile.plan_validity,
-      ).toISOString();
+      profile.plan_validity = new Date(profile.plan_validity).toISOString();
     }
 
     return profile;
   }
 
-private async invalidateProfileCache(userId: number) {
-  await this.cache.del(`full_profile:${userId}`);
-}
+  private async invalidateProfileCache(userId: number) {
+    await this.cache.del(`full_profile:${userId}`);
+  }
   private readonly userFields = ["mobile", "pan_number", "whatsapp_number"];
   constructor(
     private readonly db: PostgresService,
     private readonly cache: RedisCacheService,
   ) {}
 
-async getFullProfile(userId: number): Promise<ProfileData> {
-  const cacheKey = `full_profile:${userId}`;
+  async getFullProfile(userId: number): Promise<ProfileData> {
+    const cacheKey = `full_profile:${userId}`;
 
-  const cached = await this.cache.get(cacheKey);
-  if (cached) return cached;
+    const cached = await this.cache.get(cacheKey);
+    if (cached) return cached;
 
-  const fresh = await this.getFullProfileFresh(userId);
-  await this.cache.set(cacheKey, fresh, 300);
-  return fresh;
-}
+    const fresh = await this.getFullProfileFresh(userId);
+    await this.cache.set(cacheKey, fresh, 300);
+    return fresh;
+  }
 
-async updateProfile(
-  userId: number,
-  updateData: Partial<ProfileData>,
-): Promise<ProfileData> {
-  return this.createOrUpdate(userId, updateData);
-}
+  async updateProfile(
+    userId: number,
+    updateData: Partial<ProfileData>,
+  ): Promise<ProfileData> {
+    return this.createOrUpdate(userId, updateData);
+  }
   async getByUserId(userId: number) {
     return this.getFullProfile(userId);
   }
 
-async createOrUpdate(userId: number, data: Partial<ProfileData>) {
-  const client = await this.db.getClient();
+  async createOrUpdate(userId: number, data: Partial<ProfileData>) {
+    const client = await this.db.getClient();
 
-  try {
-    await client.query("BEGIN");
+    try {
+      await client.query("BEGIN");
 
-    /* =======================
+      /* =======================
        1️⃣ UPDATE USERS TABLE
     ======================== */
-    const userUpdateData: Record<string, any> = {};
-    this.userFields.forEach((field) => {
-      if (data[field] !== undefined) {
-        userUpdateData[field] = data[field];
-      }
-    });
+      const userUpdateData: Record<string, any> = {};
+      this.userFields.forEach((field) => {
+        if (data[field] !== undefined) {
+          userUpdateData[field] = data[field];
+        }
+      });
 
-    if (Object.keys(userUpdateData).length > 0) {
-      const keys = Object.keys(userUpdateData);
-      const values = keys.map((k) => userUpdateData[k]);
+      if (Object.keys(userUpdateData).length > 0) {
+        const keys = Object.keys(userUpdateData);
+        const values = keys.map((k) => userUpdateData[k]);
 
-      const setClause = keys
-        .map((k, i) => `${k} = $${i + 1}`)
-        .join(", ");
+        const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(", ");
 
-      await client.query(
-        `
+        await client.query(
+          `
         UPDATE users
         SET ${setClause}, updated_at = NOW()
         WHERE id = $${keys.length + 1}
         `,
-        [...values, userId],
-      );
-    }
+          [...values, userId],
+        );
+      }
 
-    /* =======================
+      /* =======================
        2️⃣ UPSERT PROFILE TABLE
     ======================== */
-    const profileUpdateData: Record<string, any> = {};
-    this.profileFields.forEach((field) => {
-      if (data[field] !== undefined) {
-        profileUpdateData[field] = data[field];
-      }
-    });
+      const profileUpdateData: Record<string, any> = {};
+      this.profileFields.forEach((field) => {
+        if (data[field] !== undefined) {
+          profileUpdateData[field] = data[field];
+        }
+      });
 
-    if (Object.keys(profileUpdateData).length > 0) {
-      const keys = Object.keys(profileUpdateData);
-      const values = keys.map((k) => profileUpdateData[k]);
+      if (Object.keys(profileUpdateData).length > 0) {
+        const keys = Object.keys(profileUpdateData);
+        const values = keys.map((k) => profileUpdateData[k]);
 
-      const insertCols = ["user_id", ...keys];
-      const insertVals = [userId, ...values];
+        const insertCols = ["user_id", ...keys];
+        const insertVals = [userId, ...values];
 
-      const placeholders = insertCols
-        .map((_, i) => `$${i + 1}`)
-        .join(", ");
+        const placeholders = insertCols.map((_, i) => `$${i + 1}`).join(", ");
 
-      const updateSet = keys
-        .map((k, i) => `${k} = $${i + 2}`)
-        .join(", ");
+        const updateSet = keys.map((k, i) => `${k} = $${i + 2}`).join(", ");
 
-      await client.query(
-        `
+        await client.query(
+          `
         INSERT INTO profile (${insertCols.join(", ")})
         VALUES (${placeholders})
         ON CONFLICT (user_id)
         DO UPDATE SET ${updateSet}, updated_at = NOW()
         `,
-        insertVals,
-      );
-    }
+          insertVals,
+        );
+      }
 
-    await client.query("COMMIT");
+      await client.query("COMMIT");
 
-    /* =======================
+      /* =======================
        3️⃣ CACHE SAFE RETURN
     ======================== */
-    await this.invalidateProfileCache(userId);
+      await this.invalidateProfileCache(userId);
 
-    const fresh = await this.getFullProfileFresh(userId);
-    await this.cache.set(`full_profile:${userId}`, fresh, 300);
+      const fresh = await this.getFullProfileFresh(userId);
+      await this.cache.set(`full_profile:${userId}`, fresh, 300);
 
-    return fresh;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    this.logger.error(`Error updating profile for user ${userId}`, error);
-    throw error;
-  } finally {
-    client.release();
+      return fresh;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      this.logger.error(`Error updating profile for user ${userId}`, error);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
-}
 
   async update(userId: number, data: any) {
     // The createOrUpdate logic handles the 'upsert' safely
@@ -257,6 +249,10 @@ async createOrUpdate(userId: number, data: Partial<ProfileData>) {
   }
 
   async delete(userId: number) {
+    if (!userId || isNaN(userId)) {
+      throw new BadRequestException("Invalid user ID");
+    }
+
     await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
     await this.invalidateProfileCache(userId);
     return { deleted: true, user_id: userId };
