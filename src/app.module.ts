@@ -1,6 +1,6 @@
 import { Module, NestModule, MiddlewareConsumer } from "@nestjs/common";
-import { ScheduleModule } from '@nestjs/schedule';
-import { BullModule } from "@nestjs/bull";
+import { ScheduleModule } from "@nestjs/schedule";
+import { BullModule, Process } from "@nestjs/bull";
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
 import { EmailModule } from "./modules/email/email.module";
@@ -30,6 +30,7 @@ import { ToursModule } from "modules/tours/tours.module";
 
     // Third-party modules
     BullModule.forRoot({
+      prefix: process.env.REDIS_PREFIX,
       redis: {
         host: process.env.REDIS_HOST,
         port: Number(process.env.REDIS_PORT),
@@ -54,7 +55,7 @@ import { ToursModule } from "modules/tours/tours.module";
     ImageOptimizationModule,
     UploadModule,
     DashboardModule,
-        plansModule,
+    plansModule,
     PaymentsModule,
     TicketsModule,
     AuditLogsModule,
