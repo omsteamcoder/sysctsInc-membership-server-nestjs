@@ -7,7 +7,7 @@ import { ImageOptimizationService } from './image-optimization.service';
 @Module({
   imports: [
     BullModule.registerQueue({
-      name: 'image-optimization',
+      name: 'image-optimization-sys',
     }),
   ],
   providers: [ImageOptimizationProcessor, ImageOptimizationService],

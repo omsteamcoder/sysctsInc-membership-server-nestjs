@@ -37,6 +37,7 @@ import { ToursModule } from "modules/tours/tours.module";
         ...(process.env.REDIS_PASSWORD && {
           password: process.env.REDIS_PASSWORD,
         }),
+        db: Number(process.env.REDIS_DB),
       },
       defaultJobOptions: {
         removeOnComplete: 100,
