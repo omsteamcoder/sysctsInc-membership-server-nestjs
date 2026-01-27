@@ -4,7 +4,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import * as nodemailer from "nodemailer";
 
 @Injectable()
-@Processor("emailQueue")
+@Processor("emailQueue-sys")
 export class EmailProcessor {
   private readonly logger = new Logger(EmailProcessor.name);
   private transporter;
@@ -20,7 +20,7 @@ export class EmailProcessor {
     });
   }
 
-  @Process("sendWelcomeEmail")
+  @Process("sendWelcomeEmailSys")
   async handleWelcomeEmail(job: Job<{ email: string; name: string }>) {
     const startTime = Date.now();
     const { email, name } = job.data;
@@ -58,7 +58,7 @@ export class EmailProcessor {
     }
   }
 
-  @Process("sendVerificationEmail")
+  @Process("sendVerificationEmailSys")
   async handleVerificationEmail(
     job: Job<{ email: string; name: string; token: string }>,
   ) {
@@ -116,7 +116,7 @@ export class EmailProcessor {
     }
   }
 
-  @Process("sendPasswordResetEmail")
+  @Process("sendPasswordResetEmailSys")
   async handlePasswordResetEmail(
     job: Job<{ email: string; name: string; token: string }>,
   ) {
@@ -174,7 +174,7 @@ export class EmailProcessor {
       throw error;
     }
   }
-  @Process("sendVerificationOtpEmail")
+  @Process("sendVerificationOtpEmailSys")
   async handleVerificationOtpEmail(
     job: Job<{ email: string; name: string; otp: string }>,
   ) {
@@ -211,7 +211,7 @@ export class EmailProcessor {
       throw error; // This allows Bull to retry based on your attempts setting
     }
   }
-  @Process("sendVerificationSuccess")
+  @Process("sendVerificationSuccessSys")
   async handleVerificationSuccess(job: Job<{ email: string; name: string }>) {
     const { email, name } = job.data;
     await this.transporter.sendMail({
@@ -222,7 +222,7 @@ export class EmailProcessor {
     });
   }
 
-  @Process("sendPasswordReset")
+  @Process("sendPasswordResetSys")
   async handlePasswordReset(job: Job<{ email: string; token: string }>) {
     const startTime = Date.now();
     const { email, token } = job.data;
@@ -263,7 +263,7 @@ export class EmailProcessor {
       throw error;
     }
   }
-  @Process("sendPasswordSetupEmail")
+  @Process("sendPasswordSetupEmailSys")
   async handlePasswordSetup(job: Job) {
     const { email, name, password, loginUrl } = job.data;
     const clientName = process.env.CLIENT_NAME || "Subha Yathra Services";
@@ -300,7 +300,7 @@ export class EmailProcessor {
     });
   }
 
-  @Process("sendLoginCredentialsEmail")
+  @Process("sendLoginCredentialsEmailSys")
   async handleLoginCredentialsEmail(job: Job) {
     const { email, name, password, loginUrl } = job.data;
     const clientName = process.env.CLIENT_NAME;

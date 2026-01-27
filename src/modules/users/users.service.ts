@@ -197,7 +197,7 @@ export class UsersService {
     // 5️⃣ Send email via EXISTING queue method
     const loginUrl = `${process.env.FRONTEND_URLS?.split(",")[0]}/login`;
 
-    await this.emailService.sendLoginCredentialsEmail(
+    await this.emailService.sendLoginCredentialsEmailSys(
       user.email,
       user.name,
       temporaryPassword,

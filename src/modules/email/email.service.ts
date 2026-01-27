@@ -7,9 +7,9 @@ export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
   constructor(@InjectQueue("emailQueue-sys") private emailQueue: Queue) {}
-  async sendVerificationOtpEmail(email: string, name: string, otp: string) {
+  async sendVerificationOtpEmailSys(email: string, name: string, otp: string) {
     const job = await this.emailQueue.add(
-      "sendVerificationOtpEmail",
+      "sendVerificationOtpEmailSys",
       { email, name, otp },
       {
         priority: 1,
@@ -27,14 +27,14 @@ export class EmailService {
     );
     return job;
   }
-async sendPasswordSetupEmail(
+async sendPasswordSetupEmailSys(
   email: string,
   name: string, // Added name parameter
   password: string,
   loginUrl: string
 ) {
   const job = await this.emailQueue.add(
-    "sendPasswordSetupEmail",
+    "sendPasswordSetupEmailSys",
     { email, name, password, loginUrl },
     {
       priority: 1,
@@ -47,11 +47,11 @@ async sendPasswordSetupEmail(
   this.logger.log(`Password setup email queued for ${email}`);
   return job;
 }
-  async sendWelcomeEmail(email: string, name: string) {
+  async sendWelcomeEmailSys(email: string, name: string) {
     const startTime = Date.now();
 
     const job = await this.emailQueue.add(
-      "sendWelcomeEmail",
+      "sendWelcomeEmailSys",
       { email, name },
       {
         delay: 100,
@@ -72,13 +72,13 @@ async sendPasswordSetupEmail(
     return job;
   }
   async sendVerificationSuccessEmail(email: string, name: string) {
-    return this.emailQueue.add("sendVerificationSuccess", { email, name });
+    return this.emailQueue.add("sendVerificationSuccessSys", { email, name });
   }
-  async sendVerificationEmail(email: string, name: string, token: string) {
+  async sendVerificationEmailSys(email: string, name: string, token: string) {
     const startTime = Date.now();
 
     const job = await this.emailQueue.add(
-      "sendVerificationEmail",
+      "sendVerificationEmailSys",
       { email, name, token },
       {
         priority: 1, // High priority for verification emails
@@ -99,9 +99,9 @@ async sendPasswordSetupEmail(
     return job;
   }
 
-  async sendPasswordResetEmail(email: string, name: string, token: string) {
+  async sendPasswordResetEmailSys(email: string, name: string, token: string) {
     const job = await this.emailQueue.add(
-      "sendPasswordResetEmail",
+      "sendPasswordResetEmailSys",
       { email, name, token },
       {
         priority: 1, // High priority for password reset
@@ -120,9 +120,9 @@ async sendPasswordSetupEmail(
     return job;
   }
 
-  async sendPasswordReset(email: string, token: string) {
+  async sendPasswordResetSys(email: string, token: string) {
     const job = await this.emailQueue.add(
-      "sendPasswordReset",
+      "sendPasswordResetSys",
       { email, token },
       {
         priority: 2,
@@ -140,7 +140,7 @@ async sendPasswordSetupEmail(
     return job;
   }
   // 🔹 Updated sendLoginCredentialsEmail with detailed debug logs
-  async sendLoginCredentialsEmail(
+  async sendLoginCredentialsEmailSys(
     email: string,
     name: string,
     password: string,
@@ -156,7 +156,7 @@ async sendPasswordSetupEmail(
     const startTime = Date.now();
 
     const job = await this.emailQueue.add(
-      "sendLoginCredentialsEmail",
+      "sendLoginCredentialsEmailSys",
       {
         email,
         name,

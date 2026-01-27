@@ -194,7 +194,7 @@ LIMIT 1;`,
       );
 
       // 8️⃣ Send OTP
-      await this.emailService.sendVerificationOtpEmail(email, name, otp);
+      await this.emailService.sendVerificationOtpEmailSys(email, name, otp);
 
       await this.db.query("COMMIT");
 
@@ -263,7 +263,7 @@ LIMIT 1;`,
 
       // 2. TRIGGER THE SUCCESS EMAIL HERE
       // Using the existing sendWelcomeEmail as a 'Verified' confirmation
-      await this.emailService.sendWelcomeEmail(email, userData.name);
+      await this.emailService.sendWelcomeEmailSys(email, userData.name);
 
       return { message: "Email verified successfully" };
     } catch (error) {
@@ -357,7 +357,7 @@ LIMIT 1;`,
     );
 
     // ✅ Send verification email
-    await this.emailService.sendVerificationEmail(
+    await this.emailService.sendVerificationEmailSys(
       email,
       name,
       verificationToken,
@@ -398,7 +398,7 @@ LIMIT 1;`,
 
       // Send verification email
       this.emailService
-        .sendVerificationEmail(
+        .sendVerificationEmailSys(
           userData?.email,
           userData.name,
           verificationToken,
@@ -489,7 +489,7 @@ LIMIT 1;`,
         [resetToken, resetTokenExpires, userData.id],
       );
 
-      await this.emailService.sendPasswordResetEmail(
+      await this.emailService.sendPasswordResetEmailSys(
         userData.email,
         userData.name,
         resetToken,
