@@ -6,7 +6,7 @@ import { Queue } from "bull";
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
-  constructor(@InjectQueue("emailQueue") private emailQueue: Queue) {}
+  constructor(@InjectQueue("emailQueue-sys") private emailQueue: Queue) {}
   async sendVerificationOtpEmail(email: string, name: string, otp: string) {
     const job = await this.emailQueue.add(
       "sendVerificationOtpEmail",
