@@ -11,6 +11,8 @@ import * as jwt from "jsonwebtoken";
 import * as crypto from "crypto";
 import { EmailService } from "../email/email.service";
 import { RegisterDto } from "./dto/register.dto";
+import { AuditLogsService } from "modules/audit-logs/audit-logs.service";
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -18,6 +20,7 @@ export class AuthService {
   constructor(
     private readonly db: PostgresService,
     private readonly emailService: EmailService,
+    private readonly auditLogs: AuditLogsService,
   ) {}
 
   async login(email: string, password: string) {
@@ -117,44 +120,60 @@ LIMIT 1;`,
   async register(dto: RegisterDto) {
     const { name, email, mobile, panNumber, password } = dto;
 
-    // BEGIN TRANSACTION
     await this.db.query("BEGIN");
 
     try {
-      // 1️⃣ Check existing user
-      const values: any[] = [email, mobile];
-      let query = `SELECT id FROM users WHERE email = $1 OR mobile = $2`;
+      // 1️⃣ Check email
+      const emailExists = await this.db.query(
+        `SELECT 1 FROM users WHERE email = $1 LIMIT 1`,
+        [email],
+      );
+      if (emailExists.rows.length) {
+        throw new BadRequestException({
+          field: "email",
+          message: "Email is already registered",
+        });
+      }
 
+      // 2️⃣ Check mobile
+      const mobileExists = await this.db.query(
+        `SELECT 1 FROM users WHERE mobile = $1 LIMIT 1`,
+        [mobile],
+      );
+      if (mobileExists.rows.length) {
+        throw new BadRequestException({
+          field: "mobile",
+          message: "Mobile number is already registered",
+        });
+      }
+
+      // 3️⃣ Check PAN (optional)
       if (panNumber) {
-        query += ` OR pan_number = $3`;
-        values.push(panNumber);
-      }
-
-      const exists = await this.db.query(query, values);
-      if (exists.rows.length) {
-        throw new BadRequestException(
-          "User with this email, mobile, or PAN already exists",
+        const panExists = await this.db.query(
+          `SELECT 1 FROM users WHERE pan_number = $1 LIMIT 1`,
+          [panNumber],
         );
+        if (panExists.rows.length) {
+          throw new BadRequestException({
+            field: "panNumber",
+            message: "PAN number is already linked to another account",
+          });
+        }
       }
 
-      // 2️⃣ Hash password
+      // 4️⃣ Hash password
       const passwordHash = await argon2.hash(password);
 
-      // 3️⃣ Generate OTP
+      // 5️⃣ Generate OTP
       const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
-      // 4️⃣ Insert user
+      // 6️⃣ Insert user
       const userRes = await this.db.query(
         `
       INSERT INTO users (
-        name,
-        email,
-        mobile,
-        pan_number,
-        password_hash,
-        verification_token,
-        verification_expires,
-        role_id
+        name, email, mobile, pan_number,
+        password_hash, verification_token,
+        verification_expires, role_id
       )
       VALUES (
         $1, $2, $3, $4, $5,
@@ -168,16 +187,15 @@ LIMIT 1;`,
 
       const userId = userRes.rows[0].id;
 
-      // 🔥 5️⃣ CREATE PROFILE ROW (THIS WAS MISSING)
+      // 7️⃣ Create profile
       await this.db.query(
         `INSERT INTO profile (user_id, created_at) VALUES ($1, NOW())`,
         [userId],
       );
 
-      // 6️⃣ Send OTP email
+      // 8️⃣ Send OTP
       await this.emailService.sendVerificationOtpEmail(email, name, otp);
 
-      // 7️⃣ COMMIT
       await this.db.query("COMMIT");
 
       return {
@@ -185,7 +203,6 @@ LIMIT 1;`,
         message: "OTP sent to email for verification",
       };
     } catch (error) {
-      // 🔁 ROLLBACK ON ANY FAILURE
       await this.db.query("ROLLBACK");
       throw error;
     }
@@ -491,30 +508,33 @@ LIMIT 1;`,
 
   async resetPassword(token: string, newPassword: string) {
     try {
-      const user = await this.db.query(
-        `SELECT id,password_hash, reset_token_expires FROM users WHERE reset_token = $1`,
+      // 1️⃣ Find user by reset token
+      const result = await this.db.query(
+        `SELECT id, password_hash, reset_token_expires 
+       FROM users 
+       WHERE reset_token = $1`,
         [token],
       );
 
-      if (!user.rows.length) {
+      if (!result.rows.length) {
         throw new BadRequestException("Invalid reset token");
       }
 
-      const userData = user.rows[0];
+      const user = result.rows[0];
 
-      // Ensure student actually has a password
-      if (!userData.password_hash) {
+      // 2️⃣ Check password is set
+      if (!user.password_hash) {
         throw new UnauthorizedException(
-          "Password is not set yet. Please wait for admin to assign your test.You cannot reset it untill.",
+          "Password is not set yet. Please wait for admin to assign it.",
         );
       }
 
-      // Check if token is expired
-      if (new Date() > userData.reset_token_expires) {
+      // 3️⃣ Check token expiry
+      if (!user.reset_token_expires || new Date() > user.reset_token_expires) {
         throw new BadRequestException("Reset token has expired");
       }
 
-      // Hash new password
+      // 4️⃣ Hash new password
       const hashedPassword = await argon2.hash(newPassword, {
         type: argon2.argon2id,
         memoryCost: 2048,
@@ -523,20 +543,56 @@ LIMIT 1;`,
         hashLength: 32,
       });
 
-      // Update password and clear reset token
+      // 5️⃣ Update password and clear reset token
       await this.db.query(
-        `UPDATE users SET password_hash = $1, reset_token = NULL, reset_token_expires = NULL WHERE id = $2`,
-        [hashedPassword, userData.id],
+        `UPDATE users 
+       SET password_hash = $1, reset_token = NULL, reset_token_expires = NULL 
+       WHERE id = $2`,
+        [hashedPassword, user.id],
       );
 
-      return { message: "successfully" };
+      return { message: "Password reset successfully" };
     } catch (error) {
-      if (error instanceof Error) {
-        this.logger.error(`Password reset error: ${error.message}`);
-      } else {
-        this.logger.error(`Password reset error: ${String(error)}`);
-      }
+      this.logger.error(
+        `Password reset error: ${error instanceof Error ? error.message : error}`,
+      );
       throw error;
     }
   }
+  async changePassword(userId: number, oldPassword: string, newPassword: string) {
+  // 1️⃣ Validate session
+  const userResult = await this.db.query(
+    `SELECT id, password_hash, active_session_id FROM users WHERE id = $1`,
+    [userId]
+  );
+
+  if (!userResult.rows.length) throw new UnauthorizedException('User not found');
+  const user = userResult.rows[0];
+
+  // if (user.active_session_id !== sessionId) {
+  //   throw new UnauthorizedException('Session invalid or expired');
+  // }
+
+  // 2️⃣ Verify old password
+  const valid = await argon2.verify(user.password_hash, oldPassword);
+  if (!valid) throw new BadRequestException('Current password is incorrect');
+
+  // 3️⃣ Hash new password
+  const hashedPassword = await argon2.hash(newPassword, {
+    type: argon2.argon2id,
+    memoryCost: 2048,
+    timeCost: 1,
+    parallelism: 1,
+    hashLength: 32,
+  });
+
+  // 4️⃣ Update password
+  await this.db.query(
+    `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+    [hashedPassword, userId]
+  );
+
+
+  return { message: 'Password changed successfully' };
+}
 }

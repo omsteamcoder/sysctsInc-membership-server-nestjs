@@ -88,7 +88,7 @@ export class UsersService {
     CASE WHEN u.password_hash IS NOT NULL AND LENGTH(TRIM(u.password_hash)) > 0 THEN true ELSE false END AS has_password
   FROM users u
   LEFT JOIN roles r ON u.role_id = r.id
-  WHERE 1=1
+  WHERE u.deleted_at IS NULL
 `;
 
       const params: any[] = [];
@@ -253,12 +253,13 @@ export class UsersService {
       if (existingEmail.rows.length > 0) {
         throw new ConflictException("Email already exists.");
       }
-
+      const mobile =
+        data.mobile && data.mobile.trim() !== "" ? data.mobile.trim() : null;
       // 2️⃣ Check if mobile exists
-      if (data.mobile) {
+      if (mobile) {
         const existingMobile = await this.db.query(
           `SELECT 1 FROM users WHERE mobile = $1 LIMIT 1`,
-          [data.mobile],
+          [mobile],
         );
         if (existingMobile.rows.length > 0) {
           throw new ConflictException("Mobile number already exists.");
@@ -316,13 +317,11 @@ export class UsersService {
         [
           data.name,
           data.email,
-          data.mobile ?? null,
+          mobile, // ✅ FIXED
           hashedPassword,
           roleId,
           data.legacy_user_flag ?? false,
           data.registration_source ?? "web",
-
-          // ✅ NEW
           data.referral_code ?? null,
           individualNo,
         ],
@@ -354,27 +353,37 @@ export class UsersService {
       );
 
       return user;
-    } catch (error: any) {
-      // 🔁 ROLLBACK ON FAILURE
-      await this.db.query("ROLLBACK");
+    }  catch (error: any) {
+  // 🔁 Always rollback
+  await this.db.query("ROLLBACK");
 
-      if (error.code === "23505") {
-        if (error.constraint === "users_email_key") {
-          throw new ConflictException("Email already exists.");
-        }
-        if (error.constraint === "users_mobile_key") {
-          throw new ConflictException("Mobile number already exists.");
-        }
-        if (error.constraint === "users_individual_no_key") {
-          throw new InternalServerErrorException(
-            "User ID generation conflict, please retry.",
-          );
-        }
-      }
+  // ✅ If it's already a Nest HTTP exception, rethrow it
+  if (error instanceof ConflictException) {
+    throw error;
+  }
 
-      this.logger.error("Error in Users.create():", error);
-      throw new InternalServerErrorException("Failed to create user.");
+  // ✅ Handle Postgres unique constraint violations
+  if (error.code === "23505") {
+    if (error.constraint === "users_email_key") {
+      throw new ConflictException("Email already exists.");
     }
+    if (error.constraint === "users_mobile_key") {
+      throw new ConflictException("Mobile number already exists.");
+    }
+    if (error.constraint === "users_individual_no_key") {
+      throw new InternalServerErrorException(
+        "User ID generation conflict, please retry.",
+      );
+    }
+  }
+
+  // ❌ Log original error (but do not expose it)
+  this.logger.error("Error in Users.create():", error);
+
+  // ❌ Only now throw 500
+  throw new InternalServerErrorException("Failed to create user.");
+}
+
   }
 
   async getById(id: number) {
@@ -956,7 +965,66 @@ WHERE u.id = $1
       return { status: "Disconnected", responseTime: Date.now() - startTime };
     }
   }
+  async getDeletedUsers() {
+    const res = await this.db.query(`
+    SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.deleted_at,
+      p.id AS profile_id
+    FROM users u
+    LEFT JOIN profile p ON p.user_id = u.id
+    WHERE u.deleted_at IS NOT NULL
+    ORDER BY u.deleted_at DESC
+  `);
 
+    return res.rows;
+  }
+  async hardDeleteUser(userId: number) {
+    await this.db.query("BEGIN");
+
+    try {
+      await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
+      await this.db.query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+      await this.db.query("COMMIT");
+
+      await this.cache.delPattern("profiles:*");
+      await this.cache.delPattern("users:*");
+    } catch (e) {
+      await this.db.query("ROLLBACK");
+      throw e;
+    }
+  }
+
+  async restoreUser(userId: number) {
+    await this.db.query(
+      `UPDATE users SET deleted_at = NULL, is_active = true WHERE id = $1`,
+      [userId],
+    );
+
+    await this.cache.delPattern("profiles:*");
+  }
+
+  async softDeleteUser(userId: number, adminId: number) {
+    const res = await this.db.query(
+      `UPDATE users
+     SET deleted_at = NOW(), is_active = false
+     WHERE id = $1 AND deleted_at IS NULL
+     RETURNING id`,
+      [userId],
+    );
+
+    if (!res.rowCount) {
+      throw new NotFoundException("User not found or already deleted");
+    }
+
+    await this.cache.delPattern("profiles:*");
+    await this.cache.delPattern("users:*");
+
+    return { success: true };
+  }
   // Performance metrics getter
   getPerformanceMetrics() {
     const hitRate =

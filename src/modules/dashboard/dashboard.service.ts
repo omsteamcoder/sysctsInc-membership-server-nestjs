@@ -8,7 +8,7 @@ export class DashboardService {
 
   constructor(
     private readonly db: PostgresService,
-    private readonly cache: RedisCacheService
+    private readonly cache: RedisCacheService,
   ) {}
 
   // ---------------- Dashboard Stats (Optimized: SINGLE QUERY) ----------------
@@ -18,41 +18,42 @@ export class DashboardService {
     if (cached) return cached;
 
     try {
-      const { rows } = await this.db.query(`
-      SELECT 
-        -- simple counts from available tables
-        (SELECT COUNT(*) FROM users) AS users,
-        (SELECT COUNT(*) FROM blogs) AS blogs,
-        (SELECT COUNT(*) FROM profile) AS profiles,
-        (SELECT COUNT(*) FROM plans) AS plans,
-        (SELECT COUNT(*) FROM payments) AS payments,
-        (SELECT COUNT(*) FROM tickets) AS tickets,
-        (SELECT COUNT(*) FROM roles) AS roles,
-        (SELECT COUNT(*) FROM audit_logs) AS audit_logs,
+const { rows } = await this.db.query(`
+  SELECT 
+    -- simple counts
+    (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) AS users,
+    (SELECT COUNT(*) FROM blogs) AS blogs,
+    (SELECT COUNT(*) FROM profile WHERE deleted_at IS NULL) AS profiles,
+    (SELECT COUNT(*) FROM plans) AS plans,
+    (SELECT COUNT(*) FROM payments) AS payments,
+    (SELECT COUNT(*) FROM tickets) AS tickets,
+    (SELECT COUNT(*) FROM roles) AS roles,
+    (SELECT COUNT(*) FROM audit_logs) AS audit_logs,
 
-        -- recent activity stats
-        (SELECT COUNT(*) FROM users WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_users,
-        (SELECT COUNT(*) FROM payments WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_payments,
-        (SELECT COUNT(*) FROM tickets WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_tickets,
-        (SELECT COUNT(*) FROM audit_logs WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_audit_logs,
+    -- recent activity
+    (SELECT COUNT(*) FROM users 
+      WHERE deleted_at IS NULL
+      AND created_at >= NOW() - INTERVAL '7 days'
+    ) AS recent_users,
 
-        -- status-based stats
-        (SELECT COUNT(*) FROM payments WHERE status = 'COMPLETED') AS completed_payments,
-        (SELECT COUNT(*) FROM payments WHERE status = 'PENDING') AS pending_payments,
-        (SELECT COUNT(*) FROM tickets WHERE status = 'OPEN') AS open_tickets,
-        (SELECT COUNT(*) FROM tickets WHERE status = 'RESOLVED') AS resolved_tickets,
+    (SELECT COUNT(*) FROM payments WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_payments,
+    (SELECT COUNT(*) FROM tickets WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_tickets,
+    (SELECT COUNT(*) FROM audit_logs WHERE created_at >= NOW() - INTERVAL '7 days') AS recent_audit_logs,
 
-        -- active plans and users with plans
-        (SELECT COUNT(*) FROM plans WHERE is_active = true) AS active_plans,
-        (SELECT COUNT(DISTINCT user_id) FROM payments WHERE status = 'COMPLETED') AS paid_users,
+    -- status-based
+    (SELECT COUNT(*) FROM payments WHERE status = 'COMPLETED') AS completed_payments,
+    (SELECT COUNT(*) FROM payments WHERE status = 'PENDING') AS pending_payments,
+    (SELECT COUNT(*) FROM tickets WHERE status = 'OPEN') AS open_tickets,
+    (SELECT COUNT(*) FROM tickets WHERE status = 'RESOLVED') AS resolved_tickets,
 
-        -- user login stats
-        (SELECT COALESCE(SUM(login_count), 0) FROM users) AS total_logins,
-        (SELECT COUNT(*) 
- FROM users 
- WHERE last_login_at >= NOW() - INTERVAL '30 days'
-) AS active_login_users
-    `);
+    -- plans & payments
+    (SELECT COUNT(*) FROM plans WHERE is_active = true) AS active_plans,
+    (SELECT COUNT(DISTINCT user_id) FROM payments WHERE status = 'COMPLETED') AS paid_users,
+
+    -- logins
+    (SELECT COALESCE(SUM(login_count), 0) FROM users) AS total_logins,
+    (SELECT COUNT(*) FROM users WHERE last_login_at >= NOW() - INTERVAL '30 days') AS active_login_users
+`);
 
       const r = rows[0];
 
@@ -65,22 +66,22 @@ export class DashboardService {
         tickets: parseInt(r.tickets) || 0,
         roles: parseInt(r.roles) || 0,
         auditLogs: parseInt(r.audit_logs) || 0,
-        
+
         recentUsers: parseInt(r.recent_users) || 0,
         recentPayments: parseInt(r.recent_payments) || 0,
         recentTickets: parseInt(r.recent_tickets) || 0,
         recentAuditLogs: parseInt(r.recent_audit_logs) || 0,
-        
+
         completedPayments: parseInt(r.completed_payments) || 0,
         pendingPayments: parseInt(r.pending_payments) || 0,
         openTickets: parseInt(r.open_tickets) || 0,
         resolvedTickets: parseInt(r.resolved_tickets) || 0,
-        
+
         activeplans: parseInt(r.active_plans) || 0,
         paidUsers: parseInt(r.paid_users) || 0,
         totalLogins: parseInt(r.total_logins) || 0,
         activeLoginUsers: parseInt(r.active_login_users) || 0,
-        
+
         lastUpdated: new Date().toISOString(),
       };
 
@@ -179,9 +180,9 @@ export class DashboardService {
         GROUP BY status
         ORDER BY count DESC
       `);
-      
+
       const totalQuery = await this.db.query(
-        "SELECT COUNT(*) as total FROM payments"
+        "SELECT COUNT(*) as total FROM payments",
       );
       const recentQuery = await this.db.query(`
         SELECT COUNT(*) as recent
@@ -371,9 +372,12 @@ export class DashboardService {
         FROM tickets
         WHERE created_at >= NOW() - INTERVAL '1 hour'
       `);
-      
+
       // Combine results from both tables
-      const totalActive = rows.reduce((sum, row) => sum + parseInt(row.active_users || 0), 0);
+      const totalActive = rows.reduce(
+        (sum, row) => sum + parseInt(row.active_users || 0),
+        0,
+      );
       return totalActive;
     } catch {
       return 0;
@@ -384,7 +388,7 @@ export class DashboardService {
     try {
       const { rows } = await this.db.query(`
         SELECT 
-          (SELECT COUNT(*) FROM users) as user_count,
+          (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) as user_count,
           (SELECT COUNT(*) FROM blogs) as blog_count,
           (SELECT COUNT(*) FROM payments) as payment_count,
           (SELECT COUNT(*) FROM tickets) as ticket_count,
@@ -414,7 +418,7 @@ export class DashboardService {
       ORDER BY date
     `);
 
-    return rows.map(row => ({
+    return rows.map((row) => ({
       date: row.date,
       newUsers: parseInt(row.new_users) || 0,
     }));
@@ -437,7 +441,12 @@ export class DashboardService {
          WHERE pk.is_active = true) AS active_plan_users,
         
         -- legacy users
-        (SELECT COUNT(*) FROM users WHERE legacy_user_flag = true) AS legacy_users
+        (SELECT COUNT(*) 
+ FROM users 
+ WHERE deleted_at IS NULL 
+   AND legacy_user_flag = true
+) AS legacy_users
+
     `);
 
     return {

@@ -1,4 +1,14 @@
-import { Controller, Post, Body, Res, Get, Query,Patch } from "@nestjs/common";
+import {
+  Controller,
+  Post,
+  Body,
+  Res,
+  Get,
+  Query,
+  Patch,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
 import { Response } from "express";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
@@ -7,12 +17,13 @@ import {
   BadRequestException,
   InternalServerErrorException,
 } from "@nestjs/common";
+import { JwtAuthGuard } from "./jwt-auth.guard";
 
 @Controller("auth")
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-@Post("register")
+  @Post("register")
   async register(@Body() body: RegisterDto) {
     return this.authService.register(body);
   }
@@ -24,18 +35,19 @@ export class AuthController {
 
   @Patch("complete-profile") // Used in Step 3
   async completeProfile(@Body() body: { email: string; panNumber: string }) {
-    if (!body.panNumber) throw new BadRequestException("PAN Number is required");
+    if (!body.panNumber)
+      throw new BadRequestException("PAN Number is required");
     return this.authService.updatePan(body.email, body.panNumber);
   }
 
   @Post("login")
   async login(
     @Body() body: LoginDto,
-    @Res({ passthrough: true }) res: Response
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { user, token } = await this.authService.login(
       body.email,
-      body.password
+      body.password,
     );
 
     // Set HTTP-only cookie
@@ -49,7 +61,10 @@ export class AuthController {
     return { token, user };
   }
   @Get("verify-email")
-  async verifyEmail(@Query("email") email: string, @Query("token") token: string) {
+  async verifyEmail(
+    @Query("email") email: string,
+    @Query("token") token: string,
+  ) {
     return this.authService.verifyEmailOtp(email, token);
   }
 
@@ -63,7 +78,7 @@ export class AuthController {
   }
   @Post("set-password")
   async setPassword(
-    @Body() body: { userId: string; token: string; password: string }
+    @Body() body: { userId: string; token: string; password: string },
   ) {
     return this.authService.setPassword(body.userId, body.token, body.password);
   }
@@ -88,5 +103,19 @@ export class AuthController {
   @Post("reset-password")
   async resetPassword(@Body() body: { token: string; password: string }) {
     return this.authService.resetPassword(body.token, body.password);
+  }
+
+  @Post("change-password")
+  @UseGuards(JwtAuthGuard)
+  async changePassword(
+    @Body() body: { oldPassword: string; newPassword: string },
+    @Req() req: any,
+  ) {
+    console.log(req.user); // should now show { id: 150, role: 'user', ... }
+    return this.authService.changePassword(
+      req.user.id,
+      body.oldPassword,
+      body.newPassword,
+    );
   }
 }

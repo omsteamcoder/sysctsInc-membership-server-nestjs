@@ -5,26 +5,12 @@ import { ValidationPipe } from "@nestjs/common";
 import helmet from "helmet";
 import { NestExpressApplication } from "@nestjs/platform-express"; // <-- import this
 import { join } from "path";
+import express from "express";
 
 dotenv.config();
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule); // <-- cast here
-  app.disable('etag');
-  // Security middleware
-  app.use(
-    helmet({
-      crossOriginResourcePolicy: { policy: "cross-origin" },
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", "data:", "https:"],
-          scriptSrc: ["'self'"],
-        },
-      },
-    })
-  );
   const allowedOrigins = process.env.FRONTEND_URLS
     ? process.env.FRONTEND_URLS.split(",").map((url) => url.trim())
     : [];
@@ -36,7 +22,7 @@ async function bootstrap() {
   const corsOptions = {
     origin: (
       origin: string,
-      callback: (err: Error | null, allow?: boolean) => void
+      callback: (err: Error | null, allow?: boolean) => void,
     ) => {
       // Allow requests without origin (mobile apps, curl, etc.)
       if (!origin) return callback(null, true);
@@ -86,11 +72,29 @@ async function bootstrap() {
     optionsSuccessStatus: 204,
   };
 
+  app.enableCors(corsOptions);
+  app.use(express.json({ limit: "10mb" }));
+  app.use(express.urlencoded({ limit: "10mb", extended: true }));
+
+  app.disable("etag");
+  // Security middleware
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: "cross-origin" },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", "data:", "https:"],
+          scriptSrc: ["'self'"],
+        },
+      },
+    }),
+  );
+
   app.useStaticAssets(join(__dirname, "..", "uploads"), {
     prefix: "/uploads/", // now /uploads/* maps to your filesystem
   });
-
-  app.enableCors(corsOptions);
 
   // Global pipes and settings
   app.useGlobalPipes(
@@ -101,7 +105,7 @@ async function bootstrap() {
       transformOptions: {
         enableImplicitConversion: true,
       },
-    })
+    }),
   );
 
   // Global prefix
@@ -117,7 +121,7 @@ async function bootstrap() {
   console.log(
     `🌐 CORS configured for environment: ${
       process.env.APP_ENV || "development"
-    }`
+    }`,
   );
   console.log(`🔒 Security headers enabled`);
 }

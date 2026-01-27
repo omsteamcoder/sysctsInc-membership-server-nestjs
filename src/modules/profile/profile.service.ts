@@ -1,6 +1,16 @@
-import { Injectable, Logger, NotFoundException,BadRequestException } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  InternalServerErrorException,
+  ConflictException,
+  HttpException,
+} from "@nestjs/common";
 import { PostgresService } from "../../db/postgres.service";
 import { RedisCacheService } from "../../common/redis-cache.service";
+import * as fs from "fs";
+import * as path from "path";
 
 export interface ProfileData {
   // User table fields
@@ -109,6 +119,7 @@ export class ProfileService {
     "wallet_locked",
     "exchange_locked",
   ];
+
   private async getFullProfileFresh(userId: number): Promise<ProfileData> {
     const result = await this.db.query(this.FULL_PROFILE_SQL, [userId]);
 
@@ -127,6 +138,28 @@ export class ProfileService {
     }
 
     return profile;
+  }
+  private getDuplicateMessage(error: any): string {
+    switch (error.constraint) {
+      case "users_email_key":
+        return "Email address already exists.";
+
+      case "users_mobile_key":
+        return "Mobile number already exists.";
+
+      case "users_individual_no_key":
+        return "User ID already exists. Please try again.";
+
+      case "profile_user_id_key":
+        return "Profile already exists for this user.";
+
+      default:
+        // Fallback using detail if available
+        if (error.detail) {
+          return error.detail;
+        }
+        return "Duplicate data detected.";
+    }
   }
 
   private async invalidateProfileCache(userId: number) {
@@ -165,6 +198,8 @@ export class ProfileService {
     try {
       await client.query("BEGIN");
 
+      let didUpdateSomething = false;
+
       /* =======================
        1️⃣ UPDATE USERS TABLE
     ======================== */
@@ -181,7 +216,7 @@ export class ProfileService {
 
         const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(", ");
 
-        await client.query(
+        const result = await client.query(
           `
         UPDATE users
         SET ${setClause}, updated_at = NOW()
@@ -189,6 +224,12 @@ export class ProfileService {
         `,
           [...values, userId],
         );
+
+        if (result.rowCount === 0) {
+          throw new NotFoundException("User not found or not updated.");
+        }
+
+        didUpdateSomething = true;
       }
 
       /* =======================
@@ -207,26 +248,38 @@ export class ProfileService {
 
         const insertCols = ["user_id", ...keys];
         const insertVals = [userId, ...values];
-
         const placeholders = insertCols.map((_, i) => `$${i + 1}`).join(", ");
-
         const updateSet = keys.map((k, i) => `${k} = $${i + 2}`).join(", ");
 
-        await client.query(
+        const result = await client.query(
           `
         INSERT INTO profile (${insertCols.join(", ")})
         VALUES (${placeholders})
         ON CONFLICT (user_id)
         DO UPDATE SET ${updateSet}, updated_at = NOW()
+        RETURNING id
         `,
           insertVals,
         );
+
+        if (result.rowCount === 0) {
+          throw new NotFoundException("Profile not created or updated.");
+        }
+
+        didUpdateSomething = true;
+      }
+
+      /* =======================
+       3️⃣ NOTHING UPDATED? FAIL
+    ======================== */
+      if (!didUpdateSomething) {
+        throw new BadRequestException("No valid fields provided for update.");
       }
 
       await client.query("COMMIT");
 
       /* =======================
-       3️⃣ CACHE SAFE RETURN
+       4️⃣ CACHE SAFE RETURN
     ======================== */
       await this.invalidateProfileCache(userId);
 
@@ -234,20 +287,147 @@ export class ProfileService {
       await this.cache.set(`full_profile:${userId}`, fresh, 300);
 
       return fresh;
-    } catch (error) {
+    } catch (error: any) {
       await client.query("ROLLBACK");
+
+      // ✅ Preserve HttpExceptions
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      if (error.code === "23505") {
+        const message = this.getDuplicateMessage(error);
+        throw new ConflictException(message);
+      }
+
       this.logger.error(`Error updating profile for user ${userId}`, error);
-      throw error;
+      throw new InternalServerErrorException("Failed to update profile.");
     } finally {
       client.release();
     }
   }
 
   async update(userId: number, data: any) {
-    // The createOrUpdate logic handles the 'upsert' safely
+    if (!data || Object.keys(data).length === 0) {
+      throw new BadRequestException("No data provided for update.");
+    }
+
+    const userExists = await this.db.query(
+      `SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL`,
+      [userId],
+    );
+
+    if (userExists.rowCount === 0) {
+      throw new NotFoundException("User not found.");
+    }
+
     return this.createOrUpdate(userId, data);
   }
 
+  async softDeleteProfile(userId: number) {
+    const res = await this.db.query(
+      `
+    UPDATE profile
+    SET deleted_at = NOW()
+    WHERE user_id = $1 AND deleted_at IS NULL
+    RETURNING id
+    `,
+      [userId],
+    );
+
+    if (!res.rowCount) {
+      throw new NotFoundException("Profile not found or already deleted");
+    }
+
+    await this.cache.del("profiles:all:active");
+    await this.cache.del("profiles:all:with_deleted");
+
+    return { success: true };
+  }
+  async restoreProfile(userId: number) {
+    const res = await this.db.query(
+      `
+    UPDATE profile
+    SET deleted_at = NULL
+    WHERE user_id = $1 AND deleted_at IS NOT NULL
+    RETURNING id
+    `,
+      [userId],
+    );
+
+    if (!res.rowCount) {
+      throw new NotFoundException("Profile not found or not deleted");
+    }
+
+    await this.cache.del("profiles:all:active");
+    await this.cache.del("profiles:all:with_deleted");
+
+    return { success: true };
+  }
+
+  async hardDeleteProfile(userId: number) {
+    await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
+
+    await this.cache.delPattern("profiles:*");
+
+    return { success: true };
+  }
+  async getDeletedProfiles() {
+    const res = await this.db.query(`
+    SELECT
+      p.id,
+      p.user_id,
+      u.name,
+      u.email,
+      p.deleted_at
+    FROM profile p
+    JOIN users u ON u.id = p.user_id
+    WHERE p.deleted_at IS NOT NULL
+    ORDER BY p.deleted_at DESC
+  `);
+
+    return res.rows;
+  }
+  async getDeletedUsersWithProfiles() {
+    const res = await this.db.query(`
+    SELECT
+      u.id            AS user_id,
+      u.name,
+      u.email,
+      u.mobile,
+      u.deleted_at    AS user_deleted_at,
+
+      p.id            AS profile_id,
+      p.city,
+      p.country,
+      p.deleted_at    AS profile_deleted_at
+
+    FROM users u
+    LEFT JOIN profile p ON p.user_id = u.id
+    WHERE u.deleted_at IS NOT NULL
+    ORDER BY u.deleted_at DESC
+  `);
+
+    return res.rows.map((row) => ({
+      user: {
+        id: row.user_id,
+        name: row.name,
+        email: row.email,
+        mobile: row.mobile,
+        deleted_at: row.user_deleted_at,
+        is_deleted: true,
+      },
+      profile: row.profile_id
+        ? {
+            id: row.profile_id,
+            city: row.city,
+            country: row.country,
+            deleted_at: row.profile_deleted_at,
+            is_deleted: !!row.profile_deleted_at,
+          }
+        : null,
+    }));
+  }
   async delete(userId: number) {
     if (!userId || isNaN(userId)) {
       throw new BadRequestException("Invalid user ID");
@@ -258,40 +438,105 @@ export class ProfileService {
     return { deleted: true, user_id: userId };
   }
 
-  async getAllWithProfiles() {
-    const cacheKey = "profiles:all";
+  async getAllWithProfiles(includeDeleted = false) {
+    const cacheKey = includeDeleted
+      ? "profiles:all:with_deleted"
+      : "profiles:all:active";
+
     const cached = await this.cache.get(cacheKey);
     if (cached) return cached;
 
     const res = await this.db.query(`
-      SELECT 
-        u.id as user_id, u.name, u.email, u.mobile, u.role_id,
-        r.name as role_name, u.legacy_user_flag, u.created_at as user_created,
-        p.*
-      FROM users u
-      LEFT JOIN roles r ON u.role_id = r.id
-      LEFT JOIN profile p ON u.id = p.user_id
-      ORDER BY u.id
-    `);
+  SELECT
+    u.id            AS user_id,
+    u.name          AS user_name,
+    u.email         AS user_email,
+    u.mobile        AS user_mobile,
+    u.created_at    AS user_created_at,
+    u.deleted_at    AS user_deleted_at,
+    u.legacy_user_flag,
+    r.name          AS role_name,
+
+    p.id            AS profile_id,
+    p.city,
+    p.state,
+    p.country,
+    p.crypto_wallet,
+    p.plan_id,
+    p.plan_validity,
+    p.deleted_at    AS profile_deleted_at
+
+  FROM users u
+  LEFT JOIN roles r ON r.id = u.role_id
+  LEFT JOIN profile p
+    ON p.user_id = u.id
+    AND p.deleted_at IS NULL
+
+  WHERE u.deleted_at IS NULL
+
+  ORDER BY u.id
+`);
 
     const mapped = res.rows.map((row) => ({
-      user_id: row.user_id,
-      user_info: {
-        name: row.name,
-        email: row.email,
-        mobile: row.mobile,
+      user: {
+        id: row.user_id,
+        name: row.user_name,
+        email: row.user_email,
+        mobile: row.user_mobile,
         role: row.role_name,
-        legacy_user: row.legacy_user_flag,
-        created_at: row.user_created,
+        legacy_user_flag: row.legacy_user_flag,
+        created_at: row.user_created_at,
+        deleted_at: row.user_deleted_at,
+        is_deleted: !!row.user_deleted_at,
       },
-      profile: {
-        ...row,
-        id: undefined, // remove joined IDs to avoid confusion
-        user_id: undefined,
-      },
+      profile: row.profile_id
+        ? {
+            id: row.profile_id,
+            city: row.city,
+            state: row.state,
+            country: row.country,
+            crypto_wallet: row.crypto_wallet,
+            plan_id: row.plan_id,
+            plan_validity: row.plan_validity,
+            deleted_at: row.profile_deleted_at,
+            is_deleted: !!row.profile_deleted_at,
+          }
+        : null,
     }));
 
     await this.cache.set(cacheKey, mapped, 60);
     return mapped;
   }
+async updateProfilePicture(userId: number, file: Express.Multer.File) {
+  // 1️⃣ Get current profile
+  const profile = await this.getFullProfile(userId);
+
+  // 2️⃣ Delete old picture if exists
+  if (profile.profile_picture) {
+    const oldImagePath = path.join(
+      process.cwd(),
+      "uploads/profile",
+      path.basename(profile.profile_picture), // remove any leading path
+    );
+
+    if (fs.existsSync(oldImagePath)) {
+      fs.unlinkSync(oldImagePath);
+      console.log("Old profile picture deleted:", oldImagePath);
+    } else {
+      console.log("Old profile picture not found:", oldImagePath);
+    }
+  }
+
+  // 3️⃣ Update DB with new filename
+  await this.db.query(
+    `UPDATE public.profile SET profile_picture = $1 WHERE user_id = $2`,
+    [file.filename, userId],
+  );
+
+  return {
+    url: `/uploads/profile/${file.filename}`,
+    filename: file.filename,
+  };
+}
+
 }
