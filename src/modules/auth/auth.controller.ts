@@ -113,7 +113,7 @@ export class AuthController {
   ) {
     console.log(req.user); // should now show { id: 150, role: 'user', ... }
     return this.authService.changePassword(
-      req.user.id,
+      req.user.userId,
       body.oldPassword,
       body.newPassword,
     );
