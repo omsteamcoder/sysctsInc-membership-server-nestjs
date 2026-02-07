@@ -1,14 +1,14 @@
-import { IsString, IsNumber, IsBoolean, IsOptional, Min, Max } from 'class-validator';
+import { IsString, IsOptional, IsNumber, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class SearchToursDto {
-  @IsBoolean()
+  @IsString()
   @IsOptional()
-  is_active?: boolean;
+  search?: string;
 
   @IsNumber()
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   category_id?: number;
 
   @IsString()
@@ -16,8 +16,8 @@ export class SearchToursDto {
   category_slug?: string;
 
   @IsNumber()
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   destination_id?: number;
 
   @IsString()
@@ -26,53 +26,59 @@ export class SearchToursDto {
 
   @IsBoolean()
   @IsOptional()
+  @Type(() => Boolean)
+  is_active?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  @Type(() => Boolean)
   is_featured?: boolean;
 
   @IsBoolean()
   @IsOptional()
+  @Type(() => Boolean)
   is_best_seller?: boolean;
 
   @IsNumber()
-  @Min(0)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   min_price?: number;
 
   @IsNumber()
-  @Min(0)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   max_price?: number;
 
   @IsNumber()
-  @Min(1)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   duration_min?: number;
 
   @IsNumber()
-  @Min(1)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   duration_max?: number;
 
   @IsString()
   @IsOptional()
-  search?: string;
+  sort_by?: string;
+
+  @IsString()
+  @IsOptional()
+  sort_order?: string;
 
   @IsNumber()
-  @Min(1)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   limit?: number;
 
   @IsNumber()
-  @Min(0)
-  @Type(() => Number)
   @IsOptional()
+  @Type(() => Number)
   offset?: number;
 
   @IsBoolean()
   @IsOptional()
+  @Type(() => Boolean)
   noCache?: boolean;
 }

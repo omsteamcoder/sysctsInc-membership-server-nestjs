@@ -9,6 +9,9 @@ import {
   UseGuards,
   ParseIntPipe,
   Request,
+  UploadedFiles,
+  UseInterceptors,
+  Delete,
 } from "@nestjs/common";
 import { TicketsService } from "./tickets.service";
 import { CreateTicketDto } from "./dto/create-ticket.dto";
@@ -16,6 +19,36 @@ import { UpdateTicketDto } from "./dto/update-ticket.dto";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { Roles } from "../auth/roles.decorator";
+import { diskStorage } from "multer";
+import { extname } from "path";
+import * as fs from "fs";
+import { FilesInterceptor } from "@nestjs/platform-express/multer/interceptors/files.interceptor";
+
+const ticketStorage = {
+  storage: diskStorage({
+    destination: "./uploads/tickets",
+    filename: (req, file, callback) => {
+      const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+      const ext = extname(file.originalname);
+      const filename = `ticket-${uniqueSuffix}${ext}`;
+      callback(null, filename);
+    },
+  }),
+  fileFilter: (req, file, callback) => {
+    const allowedTypes = /jpeg|jpg|png|gif|pdf|doc|docx|txt/;
+    const extname = allowedTypes.test(file.originalname.toLowerCase());
+    const mimetype = allowedTypes.test(file.mimetype);
+
+    if (mimetype && extname) {
+      return callback(null, true);
+    } else {
+      callback(new Error("Only image and document files are allowed"), false);
+    }
+  },
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10MB
+  },
+};
 
 @Controller("tickets")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -24,12 +57,45 @@ export class TicketsController {
 
   @Post()
   @Roles("admin", "user")
-  create(@Body() createTicketDto: CreateTicketDto, @Request() req) {
+  @UseInterceptors(FilesInterceptor("attachments", 5, ticketStorage))
+  create(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body() createTicketDto: CreateTicketDto,
+    @Request() req,
+  ) {
+    // Extract file URLs
+    const attachments =
+      files?.map((file) => `/uploads/tickets/${file.filename}`) || [];
+
     // If user_id not provided, use current user's ID
     if (!createTicketDto.user_id && req.user) {
       createTicketDto.user_id = req.user.userId;
     }
-    return this.ticketsService.create(createTicketDto);
+
+    // Add attachments to the data
+    const data = {
+      ...createTicketDto,
+      attachments,
+    };
+
+    return this.ticketsService.create(data);
+  }
+
+  // Update addComment endpoint to handle file uploads:
+  @Post(":id/comments")
+  @Roles("admin", "user")
+  @UseInterceptors(FilesInterceptor("attachments", 5, ticketStorage))
+  addComment(
+    @Param("id", ParseIntPipe) id: number,
+    @Body("comment") comment: string,
+    @UploadedFiles() files: Express.Multer.File[],
+    @Request() req,
+  ) {
+    // Extract file URLs
+    const attachments =
+      files?.map((file) => `/uploads/tickets/${file.filename}`) || [];
+
+    return this.ticketsService.addComment(id, req.user, comment, attachments);
   }
 
   @Get()
@@ -99,16 +165,6 @@ export class TicketsController {
     return this.ticketsService.updateStatus(id, status);
   }
 
-  @Post(":id/comments")
-  @Roles("admin", "user")
-  addComment(
-    @Param("id", ParseIntPipe) id: number,
-    @Body("comment") comment: string,
-    @Request() req,
-  ) {
-    return this.ticketsService.addComment(id, req.user, comment);
-  }
-
   @Get(":id/comments")
   @Roles("admin", "user")
   getComments(@Param("id", ParseIntPipe) id: number) {
@@ -125,5 +181,61 @@ export class TicketsController {
   @Roles("admin")
   getPriorityStats() {
     return this.ticketsService.getPriorityStats();
+  }
+
+  @Post("ticket-uploads")
+  @UseInterceptors(
+    FilesInterceptor("files", 10, {
+      storage: diskStorage({
+        destination: "./uploads/tickets",
+        filename: (req, file, callback) => {
+          const uniqueSuffix =
+            Date.now() + "-" + Math.round(Math.random() * 1e9);
+          const ext = extname(file.originalname);
+          const filename = `ticket-${uniqueSuffix}${ext}`;
+          callback(null, filename);
+        },
+      }),
+      fileFilter: (req, file, callback) => {
+        const allowedTypes = /jpeg|jpg|png|gif|pdf|doc|docx|txt/;
+        const mimetype = allowedTypes.test(file.mimetype);
+
+        if (mimetype) {
+          return callback(null, true);
+        } else {
+          callback(
+            new Error("Only image and document files are allowed"),
+            false,
+          );
+        }
+      },
+      limits: {
+        fileSize: 10 * 1024 * 1024, // 10MB
+      },
+    }),
+  )
+  uploadFiles(@UploadedFiles() files: Express.Multer.File[]) {
+    return files.map((file) => ({
+      url: `/uploads/tickets/${file.filename}`,
+      filename: file.filename,
+      originalname: file.originalname,
+      mimetype: file.mimetype,
+      size: file.size,
+    }));
+  }
+
+  @Delete(":filename")
+  deleteFile(@Param("filename") filename: string) {
+    const fs = require("fs");
+    const path = require("path");
+
+    const filePath = path.join("./uploads/tickets", filename);
+
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+      return { success: true, message: "File deleted successfully" };
+    }
+
+    return { success: false, message: "File not found" };
   }
 }

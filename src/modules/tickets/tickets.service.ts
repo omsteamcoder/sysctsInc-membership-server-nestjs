@@ -18,12 +18,12 @@ export class TicketsService {
     private readonly cache: RedisCacheService,
   ) {}
 
-  async create(data: CreateTicketDto) {
+  async create(data: CreateTicketDto & { attachments?: string[] }) {
     const query = `
-      INSERT INTO tickets (user_id, subject, description, category, priority, status)
-      VALUES ($1, $2, $3, $4, $5, $6)
-      RETURNING *;
-    `;
+    INSERT INTO tickets (user_id, subject, description, category, priority, status, attachments)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING *;
+  `;
     const values = [
       data.user_id,
       data.subject,
@@ -31,6 +31,7 @@ export class TicketsService {
       data.category || "General",
       data.priority || "NORMAL",
       "OPEN",
+      data.attachments || [], // Save attachments array
     ];
 
     const result = await this.db.query(query, values);
@@ -38,6 +39,44 @@ export class TicketsService {
     return result.rows[0];
   }
 
+  // Update addComment method:
+  async addComment(
+    ticketId: number,
+    user: any,
+    comment: string,
+    attachments?: string[],
+  ) {
+    const ticket = await this.findOne(ticketId);
+
+    const isAdmin = user.role === "admin";
+    const isOwner = ticket.user_id === user.userId;
+    const isAssignedAdmin = ticket.assigned_admin === user.userId;
+
+    if (isAdmin && !ticket.assigned_admin) {
+      await this.db.query(
+        `UPDATE tickets SET assigned_admin = $1 WHERE id = $2`,
+        [user.userId, ticketId],
+      );
+    }
+    if (!isAdmin && !isOwner && !isAssignedAdmin) {
+      throw new ForbiddenException("Not allowed to comment on this ticket");
+    }
+
+    const query = `
+    INSERT INTO ticket_comments (ticket_id, user_id, comment, attachments)
+    VALUES ($1, $2, $3, $4)
+    RETURNING *;
+  `;
+
+    const result = await this.db.query(query, [
+      ticketId,
+      user.userId,
+      comment,
+      attachments || [], // Save attachments array
+    ]);
+
+    return result.rows[0];
+  }
   async findAll(filters: any = {}) {
     const cacheKey = `tickets:all:${JSON.stringify(filters)}`;
     const cached = await this.cache.get(cacheKey);
@@ -152,42 +191,17 @@ export class TicketsService {
     return result.rows;
   }
 
-  async addComment(ticketId: number, user: any, comment: string) {
-    const ticket = await this.findOne(ticketId);
-
-    const isAdmin = user.role === "admin";
-    const isOwner = ticket.user_id === user.userId;
-    const isAssignedAdmin = ticket.assigned_admin === user.userId;
-
-    if (isAdmin && !ticket.assigned_admin) {
-      await this.db.query(
-        `UPDATE tickets SET assigned_admin = $1 WHERE id = $2`,
-        [user.userId, ticketId],
-      );
-    }
-    if (!isAdmin && !isOwner && !isAssignedAdmin) {
-      throw new ForbiddenException("Not allowed to comment on this ticket");
-    }
-
-    const query = `
-    INSERT INTO ticket_comments (ticket_id, user_id, comment)
-    VALUES ($1, $2, $3)
-    RETURNING *;
-  `;
-
-    const result = await this.db.query(query, [ticketId, user.userId, comment]);
-
-    return result.rows[0];
-  }
-
   async getComments(ticketId: number) {
     const query = `
-      SELECT c.*, u.name as user_name 
-      FROM ticket_comments c
-      JOIN users u ON c.user_id = u.id
-      WHERE c.ticket_id = $1
-      ORDER BY c.created_at ASC;
-    `;
+    SELECT 
+      c.*, 
+      u.name as user_name,
+      u.email as user_email
+    FROM ticket_comments c
+    JOIN users u ON c.user_id = u.id
+    WHERE c.ticket_id = $1
+    ORDER BY c.created_at ASC;
+  `;
     const result = await this.db.query(query, [ticketId]);
     return result.rows;
   }

@@ -14,6 +14,8 @@ import {
   UseInterceptors,
   ClassSerializerInterceptor,
   BadRequestException,
+  NotFoundException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { PaymentsService } from "./payments.service";
 import { CreatePaymentDto } from "./dto/create-payment.dto";
@@ -165,5 +167,28 @@ export class PaymentsController {
   @Roles("admin")
   async refundPayment(@Param("id", ParseIntPipe) id: number, @Request() req) {
     return this.paymentsService.refundPayment(id, req.user.userId);
+  }
+
+  @Get(":id/invoice")
+  @Roles("admin", "user")
+  async getInvoice(@Param("id", ParseIntPipe) id: number, @Request() req) {
+    const payment = await this.paymentsService.findOne(id);
+
+    // Check if user is authorized to view this invoice
+    if (req.user.role !== "admin" && payment.user_id !== req.user.userId) {
+      throw new UnauthorizedException("Not authorized to view this invoice");
+    }
+
+    if (!payment.invoice_link) {
+      throw new NotFoundException("Invoice not found for this payment");
+    }
+
+    // Return the invoice URL
+    return {
+      invoice_url: `${process.env.APP_URL}${payment.invoice_link}`,
+      payment_id: payment.id,
+      amount: payment.amount,
+      status: payment.status,
+    };
   }
 }

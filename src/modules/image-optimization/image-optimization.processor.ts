@@ -15,29 +15,78 @@ export class ImageOptimizationProcessor {
   async handleImageOptimization(
     job: Job<{ filePath: string; originalSize: number }>,
   ) {
-    const { filePath, originalSize } = job.data;
+    const { filePath } = job.data;
+
+    // Resolve the path to absolute
+    const path = require("path");
+    const absolutePath = path.isAbsolute(filePath)
+      ? filePath
+      : path.resolve(filePath);
 
     this.logger.log(
-      `🔄 Processing image optimization job ${job.id} for ${filePath}`,
+      `🔄 Processing image optimization job ${job.id} for ${absolutePath}`,
     );
 
     try {
-      const imageBuffer = await fs.readFile(filePath);
+      const fs = require("fs/promises");
 
-      // Skip optimization if image is already small
-      if (imageBuffer.length < 100 * 1024) {
-        this.logger.log(
-          `✅ Image already small (${imageBuffer.length} bytes), skipping optimization`,
+      // Check if file exists
+      try {
+        await fs.access(absolutePath);
+      } catch (error) {
+        this.logger.warn(
+          `File not found: ${absolutePath}, skipping optimization`,
         );
-        return { skipped: true, originalSize: imageBuffer.length };
+        return { skipped: true, reason: "File not found" };
       }
 
+      // Rest of your optimization code...
+      const imageBuffer = await fs.readFile(absolutePath);
+
+      // Change the output path to be in the same directory
+      const dir = path.dirname(absolutePath);
+      const ext = path.extname(absolutePath);
+      const basename = path.basename(absolutePath, ext);
+      const newPath = path.join(dir, `${basename}.webp`);
+
+      // 🔹 ALWAYS convert to WebP
+      if (imageBuffer.length < 50 * 1024) {
+        const webpBuffer = await sharp(imageBuffer)
+          .webp({
+            quality: 80,
+            effort: 4,
+          })
+          .toBuffer();
+
+        await fs.writeFile(newPath, webpBuffer);
+
+        if (newPath !== filePath) {
+          await fs.unlink(filePath);
+        }
+
+        this.logger.log(
+          `🔄 Small image converted to WebP: ${imageBuffer.length} → ${webpBuffer.length}`,
+        );
+
+        return {
+          converted: true,
+          originalSize: imageBuffer.length,
+          optimizedSize: webpBuffer.length,
+        };
+      }
+
+      // 🔹 Large images: full optimization pipeline
       const optimizedBuffer =
         await this.optimizeImageWithSizeTarget(imageBuffer);
-      await fs.writeFile(filePath, optimizedBuffer);
+
+      await fs.writeFile(newPath, optimizedBuffer);
+
+      if (newPath !== filePath) {
+        await fs.unlink(filePath);
+      }
 
       this.logger.log(
-        `✅ Image optimized: ${imageBuffer.length} bytes -> ${optimizedBuffer.length} bytes`,
+        `✅ Image optimized: ${imageBuffer.length} → ${optimizedBuffer.length}`,
       );
 
       return {

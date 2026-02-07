@@ -1,5 +1,11 @@
-import { IsString, IsOptional, IsNumber, IsBoolean, Min, Max } from 'class-validator';
-import { Type } from 'class-transformer';
+import {
+  IsString,
+  IsOptional,
+  IsNumber,
+  IsBoolean,
+  Min,
+} from "class-validator";
+import { Type } from "class-transformer";
 
 export class CreateTourCategoryDto {
   @IsString()
@@ -11,10 +17,6 @@ export class CreateTourCategoryDto {
   @IsString()
   @IsOptional()
   description?: string;
-
-  @IsString()
-  @IsOptional()
-  image_url?: string;
 
   @IsBoolean()
   @IsOptional()
@@ -33,5 +35,6 @@ export class CreateTourCategoryDto {
   @IsString()
   @IsOptional()
   meta_description?: string;
-  
+
+  // Note: image_url will be handled separately via file upload
 }

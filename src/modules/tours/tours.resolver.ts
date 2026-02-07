@@ -19,27 +19,6 @@ import { TourStatsType } from "./dto/tour-stats.type";
 export class ToursResolver {
   constructor(private readonly toursService: ToursService) {}
 
-  // ========== PUBLIC QUERIES ==========
-
-  @Query(() => [TourPackageType])
-  async tourPackages(
-    @Args("filters", { nullable: true }) filters?: SearchToursInput,
-  ) {
-    return this.toursService.findAllTourPackages(filters || {});
-  }
-
-  @Query(() => TourPackageType)
-  async tourPackage(
-    @Args("id", { type: () => Int, nullable: true }) id?: number,
-    @Args("slug", { nullable: true }) slug?: string,
-  ) {
-    if (id) {
-      return this.toursService.findTourPackageById(id, true);
-    } else if (slug) {
-      return this.toursService.findTourPackageBySlug(slug);
-    }
-    throw new Error("Either id or slug must be provided");
-  }
 
   @Query(() => [TourCategoryType])
   async tourCategories(
@@ -67,48 +46,8 @@ export class ToursResolver {
     return this.toursService.getUserBookings(userId, { status });
   }
 
-  // ========== ADMIN QUERIES ==========
-
-@Query(() => TourStatsType)
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles("admin")
-async tourStats(): Promise<TourStatsType> {
-  return this.toursService.getTourStats();
-}
 
 
-  // ========== ADMIN MUTATIONS ==========
-
-  @Mutation(() => TourPackageType)
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin")
-  async createTourPackage(@Args("data") data: CreateTourPackageInput) {
-    return this.toursService.createTourPackage(data);
-  }
-
-  @Mutation(() => TourPackageType)
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin")
-  async updateTourPackage(
-    @Args("id", { type: () => Int }) id: number,
-    @Args("data") data: UpdateTourPackageInput,
-  ) {
-    return this.toursService.updateTourPackage(id, data);
-  }
-
-  @Mutation(() => TourPackageType)
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin")
-  async toggleTourPackageActive(@Args("id", { type: () => Int }) id: number) {
-    return this.toursService.togglePackageActive(id);
-  }
-
-  @Mutation(() => TourPackageType)
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin")
-  async toggleTourPackageFeatured(@Args("id", { type: () => Int }) id: number) {
-    return this.toursService.togglePackageFeatured(id);
-  }
 
   @Mutation(() => TourCategoryType)
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -137,4 +76,70 @@ async tourStats(): Promise<TourStatsType> {
 
     return this.toursService.createBooking(bookingData);
   }
+
+
+  //  =================================
+
+
+
+   @Mutation(() => TourPackageType)
+  async createTourPackage(
+    @Args('input') input: CreateTourPackageInput,
+  ) {
+    // Convert GraphQL input to DTO
+    const createDto = {
+      ...input,
+      itinerary: input.itinerary || [],
+      gallery: input.gallery || [],
+      destination_ids: input.destination_ids || [],
+    };
+    return this.toursService.create(createDto);
+  }
+
+  @Query(() => [TourPackageType])
+  async tourPackages(
+    @Args('input', { nullable: true }) input?: SearchToursInput,
+  ) {
+    const searchDto = input ? {
+      ...input,
+      search: input.search || undefined,
+    } : {};
+    return this.toursService.findAll(searchDto);
+  }
+
+  @Query(() => TourStatsType)
+  async tourStats() {
+    return this.toursService.getStats();
+  }
+
+  @Query(() => TourPackageType)
+  async tourPackage(@Args('id', { type: () => Int }) id: number) {
+    return this.toursService.findOne(id);
+  }
+
+  @Query(() => TourPackageType)
+  async tourPackageBySlug(@Args('slug') slug: string) {
+    return this.toursService.findBySlug(slug);
+  }
+
+  @Mutation(() => TourPackageType)
+  async updateTourPackage(
+    @Args('id', { type: () => Int }) id: number,
+    @Args('input') input: UpdateTourPackageInput,
+  ) {
+    const updateDto = {
+      ...input,
+      itinerary: input.itinerary || undefined,
+      gallery: input.gallery || undefined,
+      destination_ids: input.destination_ids || undefined,
+    };
+    return this.toursService.update(id, updateDto);
+  }
+
+  @Mutation(() => TourPackageType)
+  async deleteTourPackage(@Args('id', { type: () => Int }) id: number) {
+    await this.toursService.remove(id);
+    return this.toursService.findOne(id);
+  }
+
 }

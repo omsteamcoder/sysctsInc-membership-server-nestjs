@@ -85,12 +85,35 @@ export class UsersService {
     u.*,          -- ALL columns from users table
     r.name AS role_name,
     r.permissions,
-    CASE WHEN u.password_hash IS NOT NULL AND LENGTH(TRIM(u.password_hash)) > 0 THEN true ELSE false END AS has_password
+    CASE WHEN u.password_hash IS NOT NULL AND LENGTH(TRIM(u.password_hash)) > 0 THEN true ELSE false END AS has_password,
+    -- Payment Information
+    p.status AS payment_status,
+    p.amount AS payment_amount,
+    p.payment_method,
+    p.created_at AS payment_date,
+    -- Plan Information
+    up.plan_id,
+    up.service_type,
+    up.start_date AS plan_start_date,
+    up.end_date AS plan_end_date,
+    up.is_active AS plan_active
   FROM users u
   LEFT JOIN roles r ON u.role_id = r.id
+  -- Latest payment per user
+  LEFT JOIN (
+    SELECT DISTINCT ON (user_id) 
+      user_id, 
+      status, 
+      amount, 
+      payment_method, 
+      created_at
+    FROM payments 
+    ORDER BY user_id, created_at DESC
+  ) p ON u.id = p.user_id
+  -- Active user plan
+  LEFT JOIN user_plans up ON u.id = up.user_id AND up.is_active = true
   WHERE u.deleted_at IS NULL
 `;
-
       const params: any[] = [];
       let paramCount = 1;
 
@@ -121,11 +144,42 @@ export class UsersService {
       const res = await this.db.query(sql, params);
       const dbDuration = Date.now() - dbStartTime;
 
-      const transformedRows = res.rows.map((row) => ({
-        ...row,
-        can_login: row.has_password,
-      }));
+      const transformedRows = res.rows.map((row) => {
+        // Determine payment status for frontend
+        let paymentStatus: string | null = null; // Explicitly type it as string | null
+        if (row.payment_status) {
+          // Map your database payment status to frontend statuses
+          switch (row.payment_status.toLowerCase()) {
+            case "completed":
+            case "success":
+            case "paid":
+              paymentStatus = "completed";
+              break;
+            case "pending":
+            case "processing":
+              paymentStatus = "pending";
+              break;
+            case "overdue":
+            case "failed":
+            case "cancelled":
+            case "expired":
+              paymentStatus = "overdue";
+              break;
+            default:
+              paymentStatus = row.payment_status.toLowerCase();
+          }
+        }
 
+        return {
+          ...row,
+          can_login: row.has_password,
+          payment_status: paymentStatus, // This will be string or null
+          payment_amount: row.payment_amount,
+          plan_name: row.plan_name,
+          plan_active: row.plan_active,
+          plan_validity: row.plan_end_date,
+        };
+      });
       // Cache the transformed data
       const cacheStartTime = Date.now();
       await this.cache.set(cacheKey, transformedRows, LIST_TTL);
@@ -142,7 +196,6 @@ export class UsersService {
       throw error;
     }
   }
-
   async sendLegacyLogin(userId: number, adminId: number) {
     this.performanceMetrics.totalRequests++;
     const startTime = Date.now();
@@ -353,37 +406,36 @@ export class UsersService {
       );
 
       return user;
-    }  catch (error: any) {
-  // 🔁 Always rollback
-  await this.db.query("ROLLBACK");
+    } catch (error: any) {
+      // 🔁 Always rollback
+      await this.db.query("ROLLBACK");
 
-  // ✅ If it's already a Nest HTTP exception, rethrow it
-  if (error instanceof ConflictException) {
-    throw error;
-  }
+      // ✅ If it's already a Nest HTTP exception, rethrow it
+      if (error instanceof ConflictException) {
+        throw error;
+      }
 
-  // ✅ Handle Postgres unique constraint violations
-  if (error.code === "23505") {
-    if (error.constraint === "users_email_key") {
-      throw new ConflictException("Email already exists.");
+      // ✅ Handle Postgres unique constraint violations
+      if (error.code === "23505") {
+        if (error.constraint === "users_email_key") {
+          throw new ConflictException("Email already exists.");
+        }
+        if (error.constraint === "users_mobile_key") {
+          throw new ConflictException("Mobile number already exists.");
+        }
+        if (error.constraint === "users_individual_no_key") {
+          throw new InternalServerErrorException(
+            "User ID generation conflict, please retry.",
+          );
+        }
+      }
+
+      // ❌ Log original error (but do not expose it)
+      this.logger.error("Error in Users.create():", error);
+
+      // ❌ Only now throw 500
+      throw new InternalServerErrorException("Failed to create user.");
     }
-    if (error.constraint === "users_mobile_key") {
-      throw new ConflictException("Mobile number already exists.");
-    }
-    if (error.constraint === "users_individual_no_key") {
-      throw new InternalServerErrorException(
-        "User ID generation conflict, please retry.",
-      );
-    }
-  }
-
-  // ❌ Log original error (but do not expose it)
-  this.logger.error("Error in Users.create():", error);
-
-  // ❌ Only now throw 500
-  throw new InternalServerErrorException("Failed to create user.");
-}
-
   }
 
   async getById(id: number) {
@@ -791,91 +843,339 @@ WHERE u.id = $1
       throw error;
     }
   }
-
   private async parseExcel(
     input: Buffer | Uint8Array | ArrayBuffer,
   ): Promise<any[]> {
     const workbook = new ExcelJS.Workbook();
 
-    // Keep your existing normalization logic
     const data: Buffer | Uint8Array = Buffer.isBuffer(input)
       ? input
       : input instanceof Uint8Array
         ? input
         : new Uint8Array(input);
 
-    // FIX: Cast to 'any' or 'Buffer' to satisfy ExcelJS type definitions
     await workbook.xlsx.load(data as any);
-
     const worksheet = workbook.getWorksheet(1);
+
     if (!worksheet) {
       throw new Error(
         "The uploaded Excel file appears to be empty or invalid.",
       );
     }
 
+    console.log("=== PARSING YOUR EXCEL FILE ===");
+    console.log(`Total rows in worksheet: ${worksheet.rowCount}`);
+
     const results: any[] = [];
+    const errors: string[] = [];
 
     worksheet.eachRow((row, rowNumber) => {
+      // Skip header rows (row 1 is title, row 2 is headers)
       if (rowNumber <= 2) return;
 
-      const registrationDetails = row.getCell(2).text;
-      const address = row.getCell(3).text;
+      try {
+        // Get data from Column C (index 3)
+        const paymentDetailsCell = row.getCell(3);
+        const paymentDetails = paymentDetailsCell?.text?.trim() || "";
 
-      if (registrationDetails) {
-        const details = this.parseRegistrationDetails(registrationDetails);
+        // Get status from Column D (index 4)
+        const statusCell = row.getCell(4);
+        const status = statusCell?.text?.trim() || "";
+
+        console.log(`Row ${rowNumber}: C="${paymentDetails}", D="${status}"`);
+
+        // Skip empty rows
+        if (!paymentDetails) {
+          console.log(`Row ${rowNumber}: Empty payment details, skipping`);
+          return;
+        }
+
+        // Parse the comma-separated data from Column C
+        const parsedData = this.parsePaymentDetails(paymentDetails);
+
+        if (!parsedData.email) {
+          errors.push(
+            `Row ${rowNumber}: Could not extract email from: ${paymentDetails.substring(0, 50)}...`,
+          );
+          return;
+        }
+
+        if (!parsedData.name || parsedData.name === "Unknown") {
+          // Use username or sys_id if name not found
+          parsedData.name = parsedData.username || parsedData.sys_id || "User";
+        }
+
+        // Add to results
         results.push({
-          ...details,
-          address,
+          ...parsedData,
+          status: status,
+          rowNumber,
+          sourceRow: paymentDetails,
         });
+      } catch (err: any) {
+        errors.push(`Row ${rowNumber}: ${err.message}`);
+        console.error(`Error in row ${rowNumber}:`, err);
       }
     });
+
+    console.log(`\n=== PARSING COMPLETE ===`);
+    console.log(`Valid rows parsed: ${results.length}`);
+    console.log(`Errors: ${errors.length}`);
+
+    if (results.length === 0) {
+      throw new Error(
+        `No valid user data found in the Excel file.\n` +
+          `Please ensure Column C contains data in this format:\n` +
+          `SYS1, username, email@example.com, 9876543210, Service Name`,
+      );
+    }
+
+    // Show sample of parsed data
+    if (results.length > 0) {
+      console.log("\n=== SAMPLE PARSED DATA ===");
+      results.slice(0, 3).forEach((result, index) => {
+        console.log(`Sample ${index + 1}:`, {
+          name: result.name,
+          email: result.email,
+          mobile: result.mobile,
+          service: result.service_type,
+        });
+      });
+    }
 
     return results;
   }
 
-  async processBulkUpload(buffer: Buffer | Uint8Array | ArrayBuffer) {
-    const rawData = await this.parseExcel(buffer);
+  private parsePaymentDetails(paymentDetails: string): any {
+    // Default result
+    const result = {
+      sys_id: "",
+      username: "",
+      name: "Unknown",
+      email: "",
+      mobile: "",
+      service_type: "",
+      address: "", // Will use service_type as address
+      city: "", // Can be derived or left empty
+      pincode: "", // Can be derived or left empty
+    };
 
+    if (!paymentDetails) return result;
+
+    // Split by comma and clean up
+    const parts = paymentDetails.split(",").map((part) => part.trim());
+
+    // Assign based on position (your format seems consistent)
+    if (parts.length >= 1) result.sys_id = parts[0]; // e.g., "SYS1"
+    if (parts.length >= 2) {
+      result.username = parts[1];
+      // Use username as name if it looks like a name (capitalized, no special chars)
+      if (!parts[1].includes("@") && !parts[1].match(/^\d+$/)) {
+        result.name = this.capitalizeName(parts[1]);
+      }
+    }
+    if (parts.length >= 3) {
+      const email = parts[2].trim();
+      // Fix common email formatting issues
+      if (email.includes("@") && email.includes(".")) {
+        result.email = email.toLowerCase().replace(/\s+/g, "");
+      }
+    }
+    if (parts.length >= 4) {
+      // Extract just digits for mobile
+      const mobileDigits = parts[3].replace(/\D/g, "");
+      if (mobileDigits.length >= 8) {
+        // Minimum reasonable phone length
+        result.mobile = mobileDigits;
+      }
+    }
+    if (parts.length >= 5) {
+      result.service_type = parts[4];
+      // Use service_type as address if it makes sense
+      if (
+        parts[4] &&
+        !parts[4].includes("Coming Soon") &&
+        parts[4] !== "Select Services"
+      ) {
+        result.address = parts[4];
+      }
+    }
+
+    // If email wasn't in position 3, try to find it anywhere
+    if (!result.email) {
+      const emailMatch = paymentDetails.match(
+        /[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}/,
+      );
+      if (emailMatch) {
+        result.email = emailMatch[0].toLowerCase().trim();
+      }
+    }
+
+    // If mobile wasn't found, try to extract it
+    if (!result.mobile) {
+      const phoneRegex =
+        /(\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/;
+      const phoneMatch = paymentDetails.match(phoneRegex);
+      if (phoneMatch) {
+        result.mobile = phoneMatch[0].replace(/\D/g, "");
+      }
+    }
+
+    // Try to extract a better name if we have email
+    if ((!result.name || result.name === "Unknown") && result.email) {
+      const emailPrefix = result.email.split("@")[0];
+      if (emailPrefix && emailPrefix.length > 1) {
+        result.name = this.capitalizeName(
+          emailPrefix.replace(/[^a-zA-Z]/g, " "),
+        );
+      }
+    }
+
+    return result;
+  }
+
+  private capitalizeName(str: string): string {
+    if (!str) return "User";
+    return str
+      .split(/[^a-zA-Z]+/)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .filter((word) => word.length > 0)
+      .join(" ");
+  }
+
+  async processBulkUpload(
+    buffer: Buffer | Uint8Array | ArrayBuffer,
+    mode: string = "safe",
+  ) {
+    const rawData = await this.parseExcel(buffer);
     interface ImportResult {
       email: string | null;
       status: string;
       detail: string;
+      userId?: number;
+      action:
+        | "create"
+        | "full_update"
+        | "partial_update"
+        | "validate"
+        | "none"
+        | "error";
     }
 
     const results: ImportResult[] = [];
 
-    // 3. Define the shape of our 'row' to fix "Type Unknown" errors
     for (const row of rawData as any[]) {
       try {
         const email = row.email?.toLowerCase().trim();
         const mobile = row.mobile?.trim();
-        const address = row.address;
+        const name = row.name;
+        const serviceType = row.service_type;
+        const address = row.address || serviceType; // Use service type as address if no address
 
         if (!email) {
-          throw new Error(
-            "Email could not be parsed from registration details",
-          );
+          throw new Error("Email is required");
         }
 
+        // Check if user exists
         const existing = await this.db.query(
-          "SELECT id, email FROM users WHERE email = $1 OR mobile = $2",
+          `SELECT u.id, u.email, u.mobile, u.name, 
+                p.address as existing_address
+         FROM users u
+         LEFT JOIN profile p ON p.user_id = u.id
+         WHERE u.email = $1 OR u.mobile = $2`,
           [email, mobile],
         );
 
         if (existing.rows.length > 0) {
-          const userId = existing.rows[0].id;
-          // Merge Logic
-          await this.db.query(
-            `UPDATE profile SET address = $1, city = $2, pincode = $3, updated_at = NOW() WHERE user_id = $4`,
-            [address, row.city, row.pincode, userId],
-          );
-          results.push({ email, status: "Merged", detail: "Profile updated" });
+          const existingUser = existing.rows[0];
+          const userId = existingUser.id;
+
+          // Handle based on mode
+          switch (mode.toLowerCase()) {
+            case "skip":
+              results.push({
+                email,
+                status: "Skipped",
+                detail: "User already exists, skipping as per mode",
+                userId,
+                action: "none",
+              });
+              break;
+
+            case "safe":
+              // Only update if profile doesn't have address data
+              if (!existingUser.existing_address && address) {
+                await this.db.query(
+                  `UPDATE profile SET 
+                  address = COALESCE($1, address), 
+                  updated_at = NOW() 
+                 WHERE user_id = $2`,
+                  [address, userId],
+                );
+                results.push({
+                  email,
+                  status: "Updated",
+                  detail: "Updated missing address data only",
+                  userId,
+                  action: "partial_update",
+                });
+              } else {
+                results.push({
+                  email,
+                  status: "Skipped",
+                  detail: "User already exists, no changes made",
+                  userId,
+                  action: "none",
+                });
+              }
+              break;
+
+            case "update":
+              // Update user and profile
+              await this.db.query(
+                `UPDATE users SET 
+                name = COALESCE($1, name),
+                mobile = COALESCE($2, mobile),
+                updated_at = NOW()
+               WHERE id = $3`,
+                [name, mobile, userId],
+              );
+
+              await this.db.query(
+                `INSERT INTO profile (user_id, address, created_at, updated_at)
+               VALUES ($1, $2, NOW(), NOW())
+               ON CONFLICT (user_id) DO UPDATE SET
+                 address = EXCLUDED.address,
+                 updated_at = NOW()`,
+                [userId, address],
+              );
+
+              results.push({
+                email,
+                status: "Updated",
+                detail: "User and profile updated",
+                userId,
+                action: "full_update",
+              });
+              break;
+
+            case "validate":
+              results.push({
+                email,
+                status: "Exists",
+                detail: "User exists, validation only mode",
+                userId,
+                action: "validate",
+              });
+              break;
+          }
         } else {
-          // Create Logic
+          // CREATE NEW USER
           const tempPassword = this.generateRandomPassword();
+
+          // Create user - this will automatically create a profile if your create method does that
           const newUser = await this.create({
-            name: row.name,
+            name: name,
             email: email,
             mobile: mobile,
             password: tempPassword,
@@ -883,55 +1183,314 @@ WHERE u.id = $1
             registration_source: "bulk_import",
           });
 
+          // Set user as inactive
           await this.db.query(
-            `UPDATE profile SET address = $1, city = $2, pincode = $3 WHERE user_id = $4`,
-            [address, row.city, row.pincode, newUser.id],
+            `UPDATE users SET is_active = false WHERE id = $1`,
+            [newUser.id],
           );
 
-          // await this.emailService.sendPasswordSetupEmail(
-          //   email,
-          //   tempPassword,
-          //   `${process.env.FRONTEND_URLS?.split(",")[0]}/login`,
-          // );
+          // Check if profile already exists before trying to insert/update
+          const existingProfile = await this.db.query(
+            `SELECT id FROM profile WHERE user_id = $1`,
+            [newUser.id],
+          );
 
-          results.push({ email, status: "Created", detail: "Email sent" });
+          if (existingProfile.rows.length === 0) {
+            // Profile doesn't exist, create it
+            await this.db.query(
+              `INSERT INTO profile (user_id, address, created_at, updated_at) 
+       VALUES ($1, $2, NOW(), NOW())`,
+              [newUser.id, address || serviceType],
+            );
+          } else {
+            // Profile exists, update it
+            await this.db.query(
+              `UPDATE profile SET 
+        address = COALESCE($1, address),
+        updated_at = NOW()
+       WHERE user_id = $2`,
+              [address || serviceType, newUser.id],
+            );
+          }
+
+          // Optional: Send email notification
+          // await this.emailService.sendPasswordSetupEmail(...);
+
+          results.push({
+            email,
+            status: "Created",
+            detail: "New user created and marked as inactive",
+            userId: newUser.id,
+            action: "create",
+          });
         }
       } catch (err: any) {
         results.push({
           email: row.email || "Unknown",
           status: "Error",
           detail: err.message,
+          action: "error",
         });
+        console.error(`Error processing row:`, err);
       }
     }
 
     await this.invalidateUsersCache();
-    return results;
+
+    const summary = this.generateImportSummary(results);
+
+    return {
+      results,
+      summary,
+      modeUsed: mode,
+      timestamp: new Date().toISOString(),
+    };
   }
-  private parseRegistrationDetails(str: string) {
-    // Add a guard clause to prevent the 'split' error
-    if (!str || typeof str !== "string") {
-      return {
-        name: "Unknown",
-        email: null,
-        mobile: null,
-        city: null,
-        pincode: null,
+
+  private async logBeforeUpdate(
+    existingUser: any,
+    newData: any,
+    userId: number,
+  ) {
+    const changes: any = {};
+
+    // Compare address fields
+    if (existingUser.existing_address !== newData.address) {
+      changes.address = {
+        from: existingUser.existing_address,
+        to: newData.address,
       };
     }
 
-    const parts = str.split(/\s{2,}/);
-    const map: any = {};
-    parts.forEach((p) => {
-      if (!p.includes(":")) return;
-      const [key, val] = p.split(":").map((s) => s.trim());
-      if (key === "Email Id") map.email = val;
-      if (key === "Mobile No") map.mobile = val;
-      if (key === "Name") map.name = val;
-      if (key === "City") map.city = val;
-      if (key === "Pincode") map.pincode = val;
-    });
-    return map;
+    if (existingUser.existing_city !== newData.city) {
+      changes.city = {
+        from: existingUser.existing_city,
+        to: newData.city,
+      };
+    }
+
+    if (existingUser.existing_pincode !== newData.pincode) {
+      changes.pincode = {
+        from: existingUser.existing_pincode,
+        to: newData.pincode,
+      };
+    }
+
+    // Log to audit_logs table if there are changes
+    if (Object.keys(changes).length > 0) {
+      await this.db.query(
+        `INSERT INTO audit_logs (admin_id, user_id, action, details, created_at)
+       VALUES ($1, $2, $3, $4, NOW())`,
+        [
+          ,
+          /* current admin id from request */ userId,
+          "BULK_IMPORT_UPDATE",
+          JSON.stringify(changes),
+        ],
+      );
+    }
+  }
+  async validateBulkImport(buffer: Buffer | Uint8Array | ArrayBuffer) {
+    try {
+      const rawData = await this.parseExcel(buffer);
+
+      interface ValidationResult {
+        rowData: any;
+        exists: boolean;
+        existingUser: any;
+        actionsRequired: string;
+      }
+
+      const validationResults: ValidationResult[] = [];
+
+      console.log(`Processing ${rawData.length} rows from Excel file`);
+
+      // Process each row
+      for (const row of rawData) {
+        try {
+          // Check if user exists by email OR mobile
+          const existing = await this.db.query(
+            `SELECT id, email, name, mobile FROM users 
+           WHERE email = $1 OR mobile = $2`,
+            [row.email, row.mobile],
+          );
+
+          validationResults.push({
+            rowData: {
+              name: row.name,
+              email: row.email,
+              mobile: row.mobile,
+              serviceType: row.service_type,
+              address: row.address,
+            },
+            exists: existing.rows.length > 0,
+            existingUser: existing.rows[0] || null,
+            actionsRequired:
+              existing.rows.length > 0 ? "Update/Skip" : "Create",
+          });
+
+          // Small delay to avoid overwhelming DB
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        } catch (error) {
+          console.error(`Error checking row ${row.rowNumber}:`, error);
+          // Continue with other rows
+        }
+      }
+
+      const stats = {
+        totalRows: rawData.length,
+        validRows: validationResults.length,
+        newUsers: validationResults.filter((v) => !v.exists).length,
+        existingUsers: validationResults.filter((v) => v.exists).length,
+        details: validationResults.slice(0, 50), // Limit to first 50 for preview
+        recommendedMode:
+          validationResults.filter((v) => v.exists).length > 0
+            ? "safe"
+            : "create",
+        sampleData: rawData.slice(0, 3).map((r) => ({
+          name: r.name,
+          email: r.email,
+          mobile: r.mobile,
+          service: r.service_type,
+        })),
+      };
+
+      console.log(
+        `Validation complete: ${stats.newUsers} new, ${stats.existingUsers} existing users`,
+      );
+
+      return stats;
+    } catch (error) {
+      console.error("Bulk validation error:", error);
+
+      // Return more helpful error message
+      throw new Error(
+        `Failed to process Excel file: ${error}\n\n` +
+          "Please ensure your Excel file has the following columns:\n" +
+          "A: S.No | B: Receipt Images | C: Payment Details | D: Status\n\n" +
+          "Column C should contain comma-separated values:\n" +
+          "SYS_ID, Username, Email, Mobile, Service_Type",
+      );
+    }
+  }
+  private generateImportSummary(results: any[]) {
+    const summary = {
+      total: results.length,
+      created: results.filter((r) => r.status === "Created").length,
+      updated: results.filter((r) => r.status === "Updated").length,
+      skipped: results.filter((r) => r.status === "Skipped").length,
+      errors: results.filter((r) => r.status === "Error").length,
+      exists: results.filter((r) => r.status === "Exists").length,
+    };
+
+    return summary;
+  }
+
+  private parseRegistrationDetails(str: string) {
+    const defaultResult = {
+      name: "Unknown",
+      email: null,
+      mobile: null,
+      city: null,
+      pincode: null,
+    };
+
+    if (!str || typeof str !== "string" || str.trim() === "") {
+      return defaultResult;
+    }
+
+    try {
+      const map: any = {};
+
+      // Multiple parsing strategies
+      // Strategy 1: Split by colons and newlines
+      const lines = str.split(/[\n\r]+/);
+
+      lines.forEach((line) => {
+        const trimmedLine = line.trim();
+        if (!trimmedLine.includes(":")) return;
+
+        const colonIndex = trimmedLine.indexOf(":");
+        if (colonIndex === -1) return;
+
+        const key = trimmedLine.substring(0, colonIndex).trim();
+        const value = trimmedLine.substring(colonIndex + 1).trim();
+
+        // Normalize key names
+        const normalizedKey = key.toLowerCase().replace(/\s+/g, "_");
+
+        if (normalizedKey.includes("email") || key === "Email Id") {
+          map.email = this.normalizeEmail(value);
+        } else if (normalizedKey.includes("mobile") || key === "Mobile No") {
+          map.mobile = this.normalizePhone(value);
+        } else if (normalizedKey.includes("name")) {
+          map.name = value || "Unknown";
+        } else if (normalizedKey.includes("city")) {
+          map.city = value;
+        } else if (
+          normalizedKey.includes("pincode") ||
+          normalizedKey.includes("zip")
+        ) {
+          map.pincode = value;
+        }
+      });
+
+      // Strategy 2: If no structured data found, try to extract email and phone
+      if (!map.email || !map.mobile) {
+        // Extract email
+        const emailMatch = str.match(/[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}/);
+        if (emailMatch) {
+          map.email = this.normalizeEmail(emailMatch[0]);
+        }
+
+        // Extract phone (various formats)
+        const phoneMatch = str.match(
+          /(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/,
+        );
+        if (phoneMatch) {
+          map.mobile = this.normalizePhone(phoneMatch[0]);
+        }
+
+        // Extract name (first word before email/phone)
+        if (!map.name || map.name === "Unknown") {
+          const beforeSpecialChars = str.split(/[@+\d]/)[0]?.trim();
+          if (beforeSpecialChars && beforeSpecialChars.length > 1) {
+            map.name = beforeSpecialChars;
+          }
+        }
+      }
+
+      // Fallback to default values
+      return {
+        name: map.name || "Unknown",
+        email: map.email || null,
+        mobile: map.mobile || null,
+        city: map.city || null,
+        pincode: map.pincode || null,
+      };
+    } catch (error) {
+      console.error("Error parsing registration details:", error);
+      return defaultResult;
+    }
+  }
+
+  // Add these helper methods
+  private normalizeEmail(email: string): string | null {
+    if (!email) return null;
+    const normalized = email.toLowerCase().trim();
+    // Basic email validation
+    const emailRegex = /^[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}$/;
+    return emailRegex.test(normalized) ? normalized : null;
+  }
+
+  private normalizePhone(phone: string): string | null {
+    if (!phone) return null;
+    // Remove all non-numeric characters
+    const digits = phone.replace(/\D/g, "");
+    // Return null if too short
+    if (digits.length < 10) return null;
+    // Take last 10 digits (for Indian numbers)
+    return digits.slice(-10);
   }
 
   // Enhanced health check methods

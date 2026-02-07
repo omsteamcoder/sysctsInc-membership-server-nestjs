@@ -9,6 +9,8 @@ import {
 import { existsSync, unlinkSync, statSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { ImageOptimizationService } from "../image-optimization/image-optimization.service";
+import * as path from "path";
+import * as fs from "fs/promises";
 
 export interface UploadResult {
   url: string;
@@ -28,7 +30,7 @@ export class UploadService {
 
   constructor(
     @Inject(ImageOptimizationService)
-    private readonly imageOptimizationService: ImageOptimizationService
+    private readonly imageOptimizationService: ImageOptimizationService,
   ) {
     this.baseUploadPath = join(process.cwd(), "uploads");
     this.ensureUploadDirectories();
@@ -48,7 +50,7 @@ export class UploadService {
 
   async handleFileUpload(
     file: Express.Multer.File,
-    uploadType: string = "general"
+    uploadType: string = "general",
   ): Promise<UploadResult> {
     if (!file) {
       throw new BadRequestException("No file uploaded");
@@ -78,27 +80,27 @@ export class UploadService {
         const optimizationJob =
           await this.imageOptimizationService.optimizeImageInBackground(
             file.path,
-            fileSize
+            fileSize,
           );
 
         if (optimizationJob) {
           result.optimized = true;
           result.optimizationJobId = optimizationJob.id.toString();
           this.logger.log(
-            `Image optimization queued for: ${file.originalname} (Job: ${optimizationJob.id})`
+            `Image optimization queued for: ${file.originalname} (Job: ${optimizationJob.id})`,
           );
         }
       } catch (error) {
         this.logger.error(
           `Failed to queue image optimization for ${file.originalname}:`,
-          error
+          error,
         );
         // Don't throw error - proceed with original file
       }
     }
 
     this.logger.log(
-      `File uploaded successfully: ${file.originalname} -> ${file.filename}`
+      `File uploaded successfully: ${file.originalname} -> ${file.filename}`,
     );
     return result;
   }
@@ -158,8 +160,8 @@ export class UploadService {
     if (!allowedMimes.includes(mimeType)) {
       throw new BadRequestException(
         `Invalid file type: ${mimeType}. Allowed types for ${uploadType}: ${allowedMimes.join(
-          ", "
-        )}`
+          ", ",
+        )}`,
       );
     }
   }
@@ -185,6 +187,173 @@ export class UploadService {
     } catch (error) {
       this.logger.error(`Error getting file size for ${filePath}:`, error);
       return 0;
+    }
+  }
+
+  async uploadItineraryImages(
+    files: Express.Multer.File[],
+    tourId: number,
+    dayNumber: number,
+  ) {
+    if (!files?.length) return [];
+
+    const optimizedImages: {
+      url: string;
+      size: number;
+      filename: string;
+    }[] = [];
+
+    for (const file of files) {
+      const originalPath = file.path;
+
+      // 🔹 Predict final WebP path
+      const webpPath = originalPath.replace(/\.\w+$/, ".webp");
+
+      // 🔹 Queue background optimization
+      await this.imageOptimizationService.optimizeImageInBackground(
+        originalPath,
+        file.size,
+      );
+
+      optimizedImages.push({
+        url: webpPath.replace(/^\.?\/?uploads/, "/uploads").replace(/\\/g, "/"), // ✅ Windows-safe
+        size: file.size,
+        filename: webpPath.split(/[\\/]/).pop()!,
+      });
+    }
+
+    return optimizedImages;
+  }
+
+async uploadPackageImages(
+  files: Express.Multer.File[],
+): Promise<Array<{ url: string; size: number; filename: string; isTemp: boolean }>> {
+  if (!files?.length) return [];
+
+  const uploadedImages: Array<{ url: string; size: number; filename: string; isTemp: boolean }> = [];
+
+  for (const file of files) {
+    // Queue optimization - this will convert to WebP in background
+    await this.imageOptimizationService.optimizeImageInBackground(
+      file.path,
+      file.size,
+    );
+
+    // The optimized file will be .webp extension
+    const webpFilename = path.basename(file.path).replace(/\.\w+$/, '.webp');
+    
+    // Get temp directory from file path
+    const pathParts = file.path.split(/[/\\]/);
+    const tempIndex = pathParts.indexOf('temp');
+    const tempDir = pathParts[tempIndex + 1];
+    
+    const url = `/uploads/tour/packages/temp/${tempDir}/${webpFilename}`;
+    
+    uploadedImages.push({
+      url,
+      size: file.size,
+      filename: webpFilename,
+      isTemp: true
+    });
+  }
+
+  return uploadedImages;
+}
+
+// Remove complex cleanupTempFilesAfterPackageCreation method and replace with:
+async moveTempToPermanent(packageId: number): Promise<void> {
+  const tempBasePath = path.join(this.baseUploadPath, 'tour/packages/temp');
+  const permanentBasePath = path.join(this.baseUploadPath, 'tour/packages');
+  
+  try {
+    const tempDirs = await fs.readdir(tempBasePath);
+    
+    if (tempDirs.length === 0) {
+      this.logger.warn('No temp directories found to move');
+      return;
+    }
+    
+    // Get the most recent temp directory
+    const tempDir = tempDirs[tempDirs.length - 1];
+    const sourcePath = path.join(tempBasePath, tempDir);
+    const destPath = path.join(permanentBasePath, `package-${packageId}`);
+    
+    // Move the entire directory
+    await fs.rename(sourcePath, destPath);
+    this.logger.log(`Moved temp directory to: package-${packageId}`);
+    
+  } catch (error) {
+    this.logger.error(`Failed to move temp files for package ${packageId}:`, error);
+    throw error;
+  }
+}
+  async cleanupTempFilesAfterPackageCreation(
+    packageId: number,
+    tempImageUrls: string[],
+  ): Promise<string[]> {
+    if (!tempImageUrls?.length) return [];
+
+    const permanentUrls: string[] = [];
+    const packageDir = join(
+      this.baseUploadPath,
+      `tour/packages/package-${packageId}`,
+    );
+
+    // Create permanent directory
+    if (!existsSync(packageDir)) {
+      mkdirSync(packageDir, { recursive: true });
+    }
+
+    for (const tempUrl of tempImageUrls) {
+      try {
+        // Convert URL to file path
+        const tempPath = this.urlToFilePath(tempUrl);
+
+        // Check if file exists
+        if (!existsSync(tempPath)) {
+          this.logger.warn(`Temp file not found: ${tempPath}`);
+          continue;
+        }
+
+        const filename = path.basename(tempPath);
+        const permanentPath = join(packageDir, filename);
+
+        // Move file
+        await fs.copyFile(tempPath, permanentPath);
+
+        // Create permanent URL
+        const permanentUrl = `/uploads/tour/packages/package-${packageId}/${filename}`;
+        permanentUrls.push(permanentUrl);
+
+        // Delete temp file and its directory if empty
+        await fs.unlink(tempPath);
+        await this.deleteEmptyDirectory(path.dirname(tempPath));
+
+        this.logger.log(`Moved temp file: ${tempUrl} -> ${permanentUrl}`);
+      } catch (error) {
+        this.logger.error(`Failed to move temp file ${tempUrl}:`, error);
+      }
+    }
+
+    return permanentUrls;
+  }
+
+  private urlToFilePath(url: string): string {
+    // Remove leading slash and convert URL to file path
+    const cleanUrl = url.startsWith("/") ? url.substring(1) : url;
+    return join(process.cwd(), cleanUrl.replace(/\//g, path.sep));
+  }
+
+  private async deleteEmptyDirectory(dirPath: string): Promise<void> {
+    try {
+      const files = await fs.readdir(dirPath);
+      if (files.length === 0) {
+        await fs.rmdir(dirPath);
+        this.logger.log(`Deleted empty directory: ${dirPath}`);
+      }
+    } catch (error) {
+      // Directory might not exist or have permissions issue
+      this.logger.debug(`Could not delete directory ${dirPath}:`, error);
     }
   }
 

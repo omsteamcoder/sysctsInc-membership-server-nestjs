@@ -17,7 +17,7 @@ export function FileUploadInterceptor(fieldName: string = 'image', destination: 
     ) {
       this.fileInterceptor = new (FileInterceptor(fieldName, {
         storage: diskStorage({
-          destination: `./${destination}`,
+          destination: `./${destination}/tour`,
           filename: (req, file, callback) => {
             const uniqueName = uuidv4();
             // Always use .webp extension

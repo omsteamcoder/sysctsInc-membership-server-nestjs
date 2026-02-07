@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, IsUrl, Min, Max, ArrayMinSize } from 'class-validator';
+import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateTourPackageDto {
@@ -35,14 +35,15 @@ export class CreateTourPackageDto {
   difficulty_level?: string;
 
   @IsNumber()
+  @IsOptional()
   @Min(1)
   @Type(() => Number)
-  @IsOptional()
   min_participants?: number;
 
   @IsNumber()
-  @Type(() => Number)
   @IsOptional()
+  @Min(1)
+  @Type(() => Number)
   max_participants?: number;
 
   @IsNumber()
@@ -51,9 +52,9 @@ export class CreateTourPackageDto {
   base_price!: number;
 
   @IsNumber()
+  @IsOptional()
   @Min(0)
   @Type(() => Number)
-  @IsOptional()
   discounted_price?: number;
 
   @IsBoolean()
@@ -61,10 +62,10 @@ export class CreateTourPackageDto {
   is_discount_active?: boolean;
 
   @IsNumber()
+  @IsOptional()
   @Min(0)
   @Max(100)
   @Type(() => Number)
-  @IsOptional()
   commission_percentage?: number;
 
   @IsArray()

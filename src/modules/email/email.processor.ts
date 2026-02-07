@@ -27,7 +27,7 @@ export class EmailProcessor {
 
     try {
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
         to: email,
         subject: `Welcome to ${process.env.CLIENT_NAME}!`,
         html: `
@@ -71,7 +71,7 @@ export class EmailProcessor {
       }/email-verify?token=${token}`;
 
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
         to: email,
         subject: `Verify Your Email - ${process.env.CLIENT_NAME}`,
         html: `
@@ -129,7 +129,7 @@ export class EmailProcessor {
       }/portal/reset-password?token=${token}`;
 
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
         to: email,
         subject: `Reset Your Password -${process.env.CLIENT_NAME}`,
         html: `
@@ -229,7 +229,7 @@ export class EmailProcessor {
 
     try {
       await this.transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
         to: email,
         subject: `Password Reset Request - ${process.env.CLIENT_NAME}`,
         html: `

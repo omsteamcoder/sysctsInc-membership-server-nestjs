@@ -35,8 +35,17 @@ export class UsersController {
   @Post("bulk-onboard")
   @Roles("admin")
   @UseInterceptors(FileInterceptor("file"))
-  async bulkOnboard(@UploadedFile() file: Express.Multer.File) {
-    return this.usersService.processBulkUpload(file.buffer);
+  async bulkOnboard(
+    @UploadedFile() file: Express.Multer.File,
+    @Query("mode") mode: string = "safe", // 'safe', 'update', 'skip'
+  ) {
+    return this.usersService.processBulkUpload(file.buffer, mode);
+  }
+  @Post("bulk-validate")
+  @Roles("admin")
+  @UseInterceptors(FileInterceptor("file"))
+  async bulkValidate(@UploadedFile() file: Express.Multer.File) {
+    return this.usersService.validateBulkImport(file.buffer);
   }
   @Get("deleted")
   @Roles("admin")

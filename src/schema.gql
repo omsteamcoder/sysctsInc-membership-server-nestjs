@@ -324,12 +324,27 @@ type TourBookingType {
   updated_at: DateTime!
 }
 
+type TourStatsData {
+  active_tours: Int!
+  active_categories: Int!
+  active_destinations: Int!
+  confirmed_bookings: Int!
+  completed_bookings: Int!
+  total_revenue: Int!
+}
+
+type RecentBooking {
+  id: Int!
+  booking_reference: String!
+  created_at: DateTime!
+  final_amount: Int!
+  tour_name: String!
+  user_name: String!
+}
+
 type TourStatsType {
-  totalTours: Int!
-  activeTours: Int!
-  totalBookings: Int!
-  totalCategories: Int!
-  totalRevenue: Int!
+  stats: TourStatsData!
+  recent_bookings: [RecentBooking!]!
 }
 
 type Query {
@@ -355,12 +370,13 @@ type Query {
   myTickets: [TicketType!]!
   ticket(id: Int!): TicketType!
   getTicketComments(ticket_id: Int!): [TicketCommentType!]!
-  tourPackages(filters: SearchToursInput): [TourPackageType!]!
-  tourPackage(id: Int, slug: String): TourPackageType!
   tourCategories(active: Boolean = true): [TourCategoryType!]!
   featuredTours(limit: Int): [TourPackageType!]!
   myTourBookings(status: String): [TourBookingType!]!
+  tourPackages(input: SearchToursInput): [TourPackageType!]!
   tourStats: TourStatsType!
+  tourPackage(id: Int!): TourPackageType!
+  tourPackageBySlug(slug: String!): TourPackageType!
 }
 
 input SearchToursInput {
@@ -411,12 +427,11 @@ type Mutation {
   createTicket(data: CreateTicketInput!): TicketType!
   updateTicket(id: Int!, data: UpdateTicketInput!): TicketType!
   addTicketComment(ticket_id: Int!, comment: String!): TicketCommentType!
-  createTourPackage(data: CreateTourPackageInput!): TourPackageType!
-  updateTourPackage(id: Int!, data: UpdateTourPackageInput!): TourPackageType!
-  toggleTourPackageActive(id: Int!): TourPackageType!
-  toggleTourPackageFeatured(id: Int!): TourPackageType!
   createTourCategory(data: CreateTourCategoryInput!): TourCategoryType!
   createTourBooking(data: CreateTourBookingInput!): TourBookingType!
+  createTourPackage(input: CreateTourPackageInput!): TourPackageType!
+  updateTourPackage(id: Int!, input: UpdateTourPackageInput!): TourPackageType!
+  deleteTourPackage(id: Int!): TourPackageType!
 }
 
 input UpdateUserInput {
@@ -521,6 +536,38 @@ input UpdateTicketInput {
   assigned_admin: Int
 }
 
+input CreateTourCategoryInput {
+  name: String!
+  slug: String!
+  description: String
+  image_url: String
+  display_order: Int
+  meta_title: String
+  meta_description: String
+  is_active: Boolean
+}
+
+input CreateTourBookingInput {
+  tour_package_id: Int!
+  departure_id: Int!
+  total_participants: Int!
+  participants_details: [ParticipantInput!]!
+  special_requirements: String
+  payment_method: String
+}
+
+input ParticipantInput {
+  full_name: String!
+  age: Int!
+  gender: String
+  id_proof_type: String
+  id_proof_number: String
+  emergency_contact: String
+  medical_conditions: String
+  dietary_preferences: String
+  room_sharing_preference: String
+}
+
 input CreateTourPackageInput {
   name: String!
   slug: String!
@@ -579,36 +626,4 @@ input UpdateTourPackageInput {
   meta_title: String
   meta_description: String
   meta_keywords: [String!]
-}
-
-input CreateTourCategoryInput {
-  name: String!
-  slug: String!
-  description: String
-  image_url: String
-  display_order: Int
-  meta_title: String
-  meta_description: String
-  is_active: Boolean
-}
-
-input CreateTourBookingInput {
-  tour_package_id: Int!
-  departure_id: Int!
-  total_participants: Int!
-  participants_details: [ParticipantInput!]!
-  special_requirements: String
-  payment_method: String
-}
-
-input ParticipantInput {
-  full_name: String!
-  age: Int!
-  gender: String
-  id_proof_type: String
-  id_proof_number: String
-  emergency_contact: String
-  medical_conditions: String
-  dietary_preferences: String
-  room_sharing_preference: String
 }

@@ -1,3 +1,4 @@
+// redis-cache.service.ts
 import { Injectable, OnModuleDestroy, Logger } from "@nestjs/common";
 import { createClient } from "redis";
 
@@ -29,7 +30,7 @@ export class RedisCacheService implements OnModuleDestroy {
       ...(process.env.REDIS_PASSWORD && {
         password: process.env.REDIS_PASSWORD,
       }),
-      database: redisDb, // 👈 USE REDIS DB
+      database: redisDb,
       socket: {
         connectTimeout: 10000,
         keepAlive: true,
@@ -55,7 +56,7 @@ export class RedisCacheService implements OnModuleDestroy {
 
     this.client.on("connect", () => {
       this.logger.log(
-        `🔄 Redis connecting (DB=${process.env.REDIS_DB}, PREFIX=${this.prefix})...`
+        `🔄 Redis connecting (DB=${process.env.REDIS_DB}, PREFIX=${this.prefix})...`,
       );
     });
 
@@ -81,6 +82,7 @@ export class RedisCacheService implements OnModuleDestroy {
       this.logger.error("Failed to connect to Redis:", error);
     }
   }
+
   async delPattern(pattern: string): Promise<number> {
     if (!this.isConnected) return 0;
 
@@ -110,11 +112,111 @@ export class RedisCacheService implements OnModuleDestroy {
     }
   }
 
+  // ADD THIS METHOD: Get all keys matching a pattern
+  async keys(pattern: string): Promise<string[]> {
+    if (!this.isConnected) return [];
+
+    try {
+      let cursor = "0";
+      const allKeys: string[] = [];
+
+      do {
+        const res = await this.client.scan(cursor, {
+          MATCH: this.k(pattern),
+          COUNT: 100,
+        });
+        cursor = res.cursor;
+        const keys = res.keys;
+
+        // Remove prefix from keys before returning
+        keys.forEach((key) => {
+          if (key.startsWith(`${this.prefix}:`)) {
+            allKeys.push(key.substring(this.prefix.length + 1)); // Remove prefix
+          }
+        });
+      } while (cursor !== "0");
+
+      return allKeys;
+    } catch (error) {
+      this.metrics.errors++;
+      this.logger.error(`Redis KEYS error for ${pattern}:`, error);
+      return [];
+    }
+  }
+
+  // ADD THIS METHOD: Get key information
+  async getKeyInfo(key: string): Promise<any> {
+    if (!this.isConnected) return null;
+
+    try {
+      // Get TTL
+      const ttl = await this.client.ttl(this.k(key));
+
+      // Get memory usage if available
+      let memoryUsage = null;
+      try {
+        memoryUsage = await this.client.memoryUsage(this.k(key));
+      } catch (e) {
+        // Memory command not available
+      }
+
+      // Get type
+      const type = await this.client.type(this.k(key));
+
+      return {
+        key,
+        ttl,
+        memoryUsage,
+        type,
+        lastAccess: Date.now(), // Note: Redis doesn't track last access by default
+      };
+    } catch (error) {
+      this.metrics.errors++;
+      this.logger.error(`Redis KEYINFO error for ${key}:`, error);
+      return null;
+    }
+  }
+
+  // ADD THIS METHOD: Clear all cache
+  async flushAll(): Promise<void> {
+    if (!this.isConnected) return;
+
+    try {
+      await this.client.flushAll();
+      this.logger.log("Redis cache flushed successfully");
+    } catch (error) {
+      this.metrics.errors++;
+      this.logger.error("Redis FLUSHALL error:", error);
+    }
+  }
+
+  // ADD THIS METHOD: Get cache stats
+  async getStats(): Promise<any> {
+    if (!this.isConnected) return { connected: false };
+
+    try {
+      const info = await this.client.info();
+      return {
+        connected: true,
+        version: info.redis_version,
+        used_memory: info.used_memory_human,
+        total_keys: info.db0?.keys || 0,
+        ...this.metrics,
+      };
+    } catch (error: any) {
+      return {
+        connected: true,
+        error: error.message,
+        ...this.metrics,
+      };
+    }
+  }
+
   async get(key: string): Promise<any> {
     if (!this.isConnected) return null;
 
     try {
-      const value = await this.client.get(this.k(key)); // 👈 PREFIXED KEY
+      const value = await this.client.get(this.k(key));
       if (value) {
         this.metrics.hits++;
         return JSON.parse(value);
@@ -136,9 +238,9 @@ export class RedisCacheService implements OnModuleDestroy {
       const stringValue = JSON.stringify(value);
 
       if (ttl) {
-        await this.client.setEx(this.k(key), ttl, stringValue); // 👈 PREFIXED
+        await this.client.setEx(this.k(key), ttl, stringValue);
       } else {
-        await this.client.set(this.k(key), stringValue); // 👈 PREFIXED
+        await this.client.set(this.k(key), stringValue);
       }
 
       this.metrics.sets++;
@@ -152,7 +254,7 @@ export class RedisCacheService implements OnModuleDestroy {
     if (!this.isConnected) return;
 
     try {
-      await this.client.del(this.k(key)); // 👈 PREFIXED
+      await this.client.del(this.k(key));
       this.metrics.deletes++;
     } catch (error) {
       this.metrics.errors++;
