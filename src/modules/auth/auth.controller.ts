@@ -97,8 +97,12 @@ export class AuthController {
   }
   @Post("forgot-password")
   async forgotPassword(@Body() body: { email: string }) {
+      console.log("🔥 Forgot password endpoint HIT");
+
     return this.authService.forgotPassword(body.email);
   }
+
+
 
   @Post("reset-password")
   async resetPassword(@Body() body: { token: string; password: string }) {

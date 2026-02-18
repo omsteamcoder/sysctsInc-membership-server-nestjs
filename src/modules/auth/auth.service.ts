@@ -460,49 +460,58 @@ LIMIT 1;`,
 
   async forgotPassword(email: string) {
     try {
+      // 1️⃣ Check if user exists
       const user = await this.db.query(
         `SELECT id, name, email, password_hash FROM users WHERE email = $1`,
         [email],
       );
 
       if (!user.rows.length) {
-        return {
-          message: "If the email exists, a password reset link has been sent",
-        };
+        throw new BadRequestException(
+          "No account found with this email address.",
+        );
       }
 
       const userData = user.rows[0];
 
-      // Block if password not yet created
+      // 2️⃣ Check if password is created
       if (!userData.password_hash) {
         throw new UnauthorizedException(
-          "Your password will be generated once the admin assigns your test.You cannot reset it untill.",
+          "Your account is not fully activated yet. Please contact administrator.",
         );
       }
 
-      // Generate reset token
+      // 3️⃣ Generate reset token
       const resetToken = crypto.randomBytes(32).toString("hex");
       const resetTokenExpires = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
 
       await this.db.query(
-        `UPDATE users SET reset_token = $1, reset_token_expires = $2 WHERE id = $3`,
+        `UPDATE users 
+       SET reset_token = $1, reset_token_expires = $2 
+       WHERE id = $3`,
         [resetToken, resetTokenExpires, userData.id],
       );
 
+      // 4️⃣ Send reset email
       await this.emailService.sendPasswordResetEmailSys(
         userData.email,
         userData.name,
         resetToken,
       );
 
-      return { message: "Password reset link sent to your email" };
+      // 5️⃣ Success response
+      return {
+        success: true,
+        message: `Password reset link has been sent to ${userData.email}`,
+      };
     } catch (error) {
-      if (error instanceof Error) {
-        this.logger.error(`Forgot password error: ${error.message}`);
-      } else {
-        this.logger.error(`Forgot password error: ${String(error)}`);
-      }
-      throw error;
+      this.logger.error(
+        `Forgot password error: ${
+          error instanceof Error ? error.message : error
+        }`,
+      );
+
+      throw error; // Let NestJS handle HTTP response
     }
   }
 
@@ -559,40 +568,44 @@ LIMIT 1;`,
       throw error;
     }
   }
-  async changePassword(userId: number, oldPassword: string, newPassword: string) {
-  // 1️⃣ Validate session
-  const userResult = await this.db.query(
-    `SELECT id, password_hash, active_session_id FROM users WHERE id = $1`,
-    [userId]
-  );
+  async changePassword(
+    userId: number,
+    oldPassword: string,
+    newPassword: string,
+  ) {
+    // 1️⃣ Validate session
+    const userResult = await this.db.query(
+      `SELECT id, password_hash, active_session_id FROM users WHERE id = $1`,
+      [userId],
+    );
 
-  if (!userResult.rows.length) throw new UnauthorizedException('User not found');
-  const user = userResult.rows[0];
+    if (!userResult.rows.length)
+      throw new UnauthorizedException("User not found");
+    const user = userResult.rows[0];
 
-  // if (user.active_session_id !== sessionId) {
-  //   throw new UnauthorizedException('Session invalid or expired');
-  // }
+    // if (user.active_session_id !== sessionId) {
+    //   throw new UnauthorizedException('Session invalid or expired');
+    // }
 
-  // 2️⃣ Verify old password
-  const valid = await argon2.verify(user.password_hash, oldPassword);
-  if (!valid) throw new BadRequestException('Current password is incorrect');
+    // 2️⃣ Verify old password
+    const valid = await argon2.verify(user.password_hash, oldPassword);
+    if (!valid) throw new BadRequestException("Current password is incorrect");
 
-  // 3️⃣ Hash new password
-  const hashedPassword = await argon2.hash(newPassword, {
-    type: argon2.argon2id,
-    memoryCost: 2048,
-    timeCost: 1,
-    parallelism: 1,
-    hashLength: 32,
-  });
+    // 3️⃣ Hash new password
+    const hashedPassword = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+      memoryCost: 2048,
+      timeCost: 1,
+      parallelism: 1,
+      hashLength: 32,
+    });
 
-  // 4️⃣ Update password
-  await this.db.query(
-    `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
-    [hashedPassword, userId]
-  );
+    // 4️⃣ Update password
+    await this.db.query(
+      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      [hashedPassword, userId],
+    );
 
-
-  return { message: 'Password changed successfully' };
-}
+    return { message: "Password changed successfully" };
+  }
 }
