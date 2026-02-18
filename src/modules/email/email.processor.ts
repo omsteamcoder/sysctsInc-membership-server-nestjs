@@ -116,23 +116,26 @@ export class EmailProcessor {
     }
   }
 
-  @Process("sendPasswordResetEmailSys")
-  async handlePasswordResetEmail(
-    job: Job<{ email: string; name: string; token: string }>,
-  ) {
-    const startTime = Date.now();
-    const { email, name, token } = job.data;
+@Process("sendPasswordResetEmailSys")
+async handlePasswordResetEmail(
+  job: Job<{ email: string; name: string; token: string }>
+) {
+  const startTime = Date.now();
+  const { email, name, token } = job.data;
 
-    try {
-      const resetUrl = `${
-        process.env.FRONTEND_URLS?.split(",")[0]
-      }/portal/reset-password?token=${token}`;
+  try {
+    console.log("📨 Processing password reset job:", job.id);
+    console.log("➡ Sending password reset email to:", email);
 
-      await this.transporter.sendMail({
-        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
-        to: email,
-        subject: `Reset Your Password -${process.env.CLIENT_NAME}`,
-        html: `
+    const resetUrl = `${
+      process.env.FRONTEND_URLS?.split(",")[0]
+    }/portal/reset-password?token=${token}`;
+
+    const info = await this.transporter.sendMail({
+      from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: `Reset Your Password -${process.env.CLIENT_NAME}`,
+      html: `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
             <h1 style="color: #dc2626;">Password Reset Request</h1>
             <p>Hello <strong>${name}</strong>,</p>
@@ -158,22 +161,33 @@ export class EmailProcessor {
             <p>Best regards,<br><strong>${process.env.CLIENT_NAME} Team</strong></p>
           </div>
         `,
-      });
+    });
 
-      const processingTime = Date.now() - startTime;
-      this.logger.log(
-        `Password reset email sent to ${email} in ${processingTime}ms`,
-      );
+    // ✅ SMTP Response Logs
+    console.log("✅ SMTP Accepted:", info.accepted);
+    console.log("📩 Message ID:", info.messageId);
+    console.log("📦 Full SMTP Response:", info);
 
-      return { success: true, email, processingTime };
-    } catch (error) {
-      this.logger.error(
-        `Failed to send password reset email to ${email}:`,
-        error,
-      );
-      throw error;
-    }
+    const processingTime = Date.now() - startTime;
+
+    this.logger.log(
+      `Password reset email sent to ${email} in ${processingTime}ms`
+    );
+
+    return { success: true, email, processingTime };
+
+  } catch (error) {
+    console.error("❌ SMTP SEND FAILED:", error);
+
+    this.logger.error(
+      `Failed to send password reset email to ${email}:`,
+      error
+    );
+
+    throw error;
   }
+}
+
   @Process("sendVerificationOtpEmailSys")
   async handleVerificationOtpEmail(
     job: Job<{ email: string; name: string; otp: string }>,
