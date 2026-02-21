@@ -9,16 +9,25 @@ export class EmailProcessor {
   private readonly logger = new Logger(EmailProcessor.name);
   private transporter;
 
-  constructor() {
-    // Setup email transporter
-    this.transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASSWORD,
-      },
-    });
-  }
+constructor() {
+  this.transporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+      user: process.env.EMAIL_USER,
+      pass: process.env.EMAIL_PASSWORD,
+    },
+  });
+
+  // 🔥 ADD THIS
+  this.transporter.verify((error, success) => {
+    if (error) {
+      console.error("❌ SMTP connection error:", error);
+    } else {
+      console.log("✅ SMTP server is ready to send emails");
+    }
+  });
+}
+
 
   @Process("sendWelcomeEmailSys")
   async handleWelcomeEmail(job: Job<{ email: string; name: string }>) {

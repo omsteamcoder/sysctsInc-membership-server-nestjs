@@ -21,7 +21,7 @@ async function bootstrap() {
   // CORS configuration
   const corsOptions = {
     origin: (
-      origin: string,
+      origin: string | undefined,
       callback: (err: Error | null, allow?: boolean) => void,
     ) => {
       // Allow requests without origin (mobile apps, curl, etc.)
