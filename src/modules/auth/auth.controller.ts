@@ -109,6 +109,16 @@ export class AuthController {
     return this.authService.resetPassword(body.token, body.password);
   }
 
+@Post("logout")
+async logout(@Res({ passthrough: true }) res: Response) {
+  res.clearCookie("admin_sysctsInc_token");
+
+  return {
+    success: true,
+    message: "Logged out successfully",
+  };
+}
+
   @Post("change-password")
   @UseGuards(JwtAuthGuard)
   async changePassword(
