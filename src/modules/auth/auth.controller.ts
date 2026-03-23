@@ -33,12 +33,8 @@ export class AuthController {
     return this.authService.verifyEmailOtp(body.email, body.otp);
   }
 
-  @Patch("complete-profile") // Used in Step 3
-  async completeProfile(@Body() body: { email: string; panNumber: string }) {
-    if (!body.panNumber)
-      throw new BadRequestException("PAN Number is required");
-    return this.authService.updatePan(body.email, body.panNumber);
-  }
+ 
+
 
   @Post("login")
   async login(

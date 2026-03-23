@@ -117,122 +117,122 @@ LIMIT 1;`,
       throw error;
     }
   }
-  async register(dto: RegisterDto) {
-    const { name, email, mobile, panNumber, password } = dto;
+async register(dto: RegisterDto) {
+  const { name, email, mobile, password } = dto;
 
-    await this.db.query("BEGIN");
+  await this.db.query("BEGIN");
 
-    try {
-      // 1️⃣ Check email
-      const emailExists = await this.db.query(
-        `SELECT 1 FROM users WHERE email = $1 LIMIT 1`,
-        [email],
-      );
-      if (emailExists.rows.length) {
-        throw new BadRequestException({
-          field: "email",
-          message: "Email is already registered",
-        });
-      }
+  try {
+    // 1️⃣ Check email
 
-      // 2️⃣ Check mobile
-      const mobileExists = await this.db.query(
-        `SELECT 1 FROM users WHERE mobile = $1 LIMIT 1`,
-        [mobile],
-      );
-      if (mobileExists.rows.length) {
-        throw new BadRequestException({
-          field: "mobile",
-          message: "Mobile number is already registered",
-        });
-      }
 
-      // 3️⃣ Check PAN (optional)
-      if (panNumber) {
-        const panExists = await this.db.query(
-          `SELECT 1 FROM users WHERE pan_number = $1 LIMIT 1`,
-          [panNumber],
-        );
-        if (panExists.rows.length) {
-          throw new BadRequestException({
-            field: "panNumber",
-            message: "PAN number is already linked to another account",
-          });
-        }
-      }
+// 1️⃣ Check email (UPDATED LOGIC)
+const existingUser = await this.db.query(
+  `SELECT id, email_verified FROM users WHERE email = $1 LIMIT 1`,
+  [email],
+);
 
-      // 4️⃣ Hash password
-      const passwordHash = await argon2.hash(password);
+if (existingUser.rows.length) {
+  const user = existingUser.rows[0];
 
-      // 5️⃣ Generate OTP
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  // 🔴 Already verified → block
+  if (user.email_verified) {
+    throw new BadRequestException({
+      field: "email",
+      message: "Email is already registered",
+    });
+  }
 
-      // 6️⃣ Insert user
-      const userRes = await this.db.query(
-        `
+  // 🟡 Not verified → resend OTP
+  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+  await this.db.query(
+    `
+    UPDATE users
+    SET verification_token = $1,
+        verification_expires = NOW() + INTERVAL '10 minutes'
+    WHERE id = $2
+    `,
+    [otp, user.id]
+  );
+
+  await this.emailService.sendVerificationOtpEmailSys(email, name, otp);
+
+  return {
+    success: true,
+    message: "OTP sent. Please verify your email.",
+  };
+}
+
+
+
+
+
+
+
+
+    // 2️⃣ Check mobile
+    const mobileExists = await this.db.query(
+      `SELECT 1 FROM users WHERE mobile = $1 LIMIT 1`,
+      [mobile],
+    );
+    if (mobileExists.rows.length) {
+      throw new BadRequestException({
+        field: "mobile",
+        message: "Mobile number is already registered",
+      });
+    }
+
+    // 3️⃣ Hash password
+    const passwordHash = await argon2.hash(password);
+
+    // 4️⃣ Generate OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    // 5️⃣ Insert user (NO PAN)
+    const userRes = await this.db.query(
+      `
       INSERT INTO users (
-        name, email, mobile, pan_number,
+        name, email, mobile,
         password_hash, verification_token,
         verification_expires, role_id
       )
       VALUES (
-        $1, $2, $3, $4, $5,
-        $6, NOW() + INTERVAL '10 minutes',
+        $1, $2, $3, $4,
+        $5, NOW() + INTERVAL '10 minutes',
         (SELECT id FROM roles WHERE name = 'user' LIMIT 1)
       )
       RETURNING id, name, email
       `,
-        [name, email, mobile, panNumber ?? null, passwordHash, otp],
-      );
-
-      const userId = userRes.rows[0].id;
-
-      // 7️⃣ Create profile
-      await this.db.query(
-        `INSERT INTO profile (user_id, created_at) VALUES ($1, NOW())`,
-        [userId],
-      );
-
-      // 8️⃣ Send OTP
-      await this.emailService.sendVerificationOtpEmailSys(email, name, otp);
-
-      await this.db.query("COMMIT");
-
-      return {
-        success: true,
-        message: "OTP sent to email for verification",
-      };
-    } catch (error) {
-      await this.db.query("ROLLBACK");
-      throw error;
-    }
-  }
-
-  // NEW: Update PAN after verification
-  async updatePan(email: string, panNumber: string) {
-    // 1. Validate PAN uniqueness
-    const exists = await this.db.query(
-      `SELECT id FROM users WHERE pan_number = $1 AND email != $2`,
-      [panNumber, email],
-    );
-    if (exists.rows.length) {
-      throw new BadRequestException(
-        "PAN number already registered to another user",
-      );
-    }
-
-    // 2. Update the user
-    const result = await this.db.query(
-      `UPDATE users SET pan_number = $1 WHERE email = $2 RETURNING id`,
-      [panNumber, email],
+      [name, email, mobile, passwordHash, otp],
     );
 
-    if (!result.rows.length) {
-      throw new BadRequestException("User not found");
-    }
+    const userId = userRes.rows[0].id;
 
-    return { success: true, message: "PAN updated successfully" };
+    // 6️⃣ Create profile
+    await this.db.query(
+      `INSERT INTO profile (user_id, created_at) VALUES ($1, NOW())`,
+      [userId],
+    );
+
+    // 7️⃣ Send OTP
+    await this.emailService.sendVerificationOtpEmailSys(email, name, otp);
+
+    await this.db.query("COMMIT");
+
+    return {
+      success: true,
+      message: "OTP sent to email for verification",
+    };
+  } catch (error) {
+    await this.db.query("ROLLBACK");
+    throw error;
   }
+}
+
+
+
+
 
   async verifyEmailOtp(email: string, token: string) {
     try {
@@ -265,7 +265,7 @@ LIMIT 1;`,
       // Using the existing sendWelcomeEmail as a 'Verified' confirmation
       await this.emailService.sendWelcomeEmailSys(email, userData.name);
 
-      return { message: "Email verified successfully" };
+      return { message: "Email verified successfully. You can now log in and complete your profile." };
     } catch (error) {
       this.logger.error(`Verification failed: ${error}`);
       throw error;

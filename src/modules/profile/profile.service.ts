@@ -59,12 +59,25 @@ export class ProfileService {
     u.email,
     u.mobile,
     u.pan_number,
+    u.aadhaar_number,
     u.whatsapp_number,
     u.email_verified,
     u.mobile_verified,
     u.legacy_user_flag,
     u.created_at,
     u.updated_at,
+
+
+    u.account_number,
+u.account_holder_name,
+u.bank_name,
+u.branch,
+u.ifsc_code,
+u.swift_code,
+u.upi_id,
+u.erupee_id,
+u.bank_verified,
+u.wallet_verified,
     
     -- Role
     r.name as role_name,
@@ -129,6 +142,27 @@ export class ProfileService {
 
     const profile = result.rows[0];
 
+
+    // ✅ Profile completeness check
+const isProfileComplete =
+  profile.pan_number &&
+  profile.aadhaar_number &&
+  profile.account_number;
+
+// ✅ Action flags
+const actions = {
+  update_profile: true,
+  submit_kyc: isProfileComplete && profile.kyc_status === "draft",
+  take_membership: !profile.is_membership_active,
+  take_rba: !profile.is_rba_member,
+};
+
+// Attach to response
+profile.is_profile_complete = !!isProfileComplete;
+profile.actions = actions;
+
+
+
     if (profile.dob) {
       profile.dob = new Date(profile.dob).toISOString().split("T")[0];
     }
@@ -165,7 +199,21 @@ export class ProfileService {
   private async invalidateProfileCache(userId: number) {
     await this.cache.del(`full_profile:${userId}`);
   }
-  private readonly userFields = ["mobile", "pan_number", "whatsapp_number"];
+  private readonly userFields = [
+  "mobile",
+  "pan_number",
+  "aadhaar_number",   // ✅ ADD THIS
+  "whatsapp_number",
+
+  "account_number",
+  "account_holder_name",
+  "bank_name",
+  "branch",
+  "ifsc_code",
+  "swift_code",
+  "upi_id",
+  "erupee_id"
+];
   constructor(
     private readonly db: PostgresService,
     private readonly cache: RedisCacheService,

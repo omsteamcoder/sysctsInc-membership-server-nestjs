@@ -1,8 +1,14 @@
 import { Module } from '@nestjs/common';
 import { RolesService } from './roles.service';
 import { RolesController } from './roles.controller';
+import { DatabaseModule } from 'db/database.module';
+ 
+
 
 @Module({
+  imports: [
+    DatabaseModule, // 👈 ADD THIS LINE
+  ],
   controllers: [RolesController],
   providers: [RolesService],
   exports: [RolesService],

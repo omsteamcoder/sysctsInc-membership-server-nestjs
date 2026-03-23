@@ -2,6 +2,9 @@ import { Processor, Process } from "@nestjs/bull";
 import { Job } from "bull";
 import { Injectable, Logger } from "@nestjs/common";
 import * as nodemailer from "nodemailer";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { EmailLog } from "./entities/email-log.entity";
 
 @Injectable()
 @Processor("emailQueue-sys")
@@ -9,24 +12,71 @@ export class EmailProcessor {
   private readonly logger = new Logger(EmailProcessor.name);
   private transporter;
 
-constructor() {
-  this.transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASSWORD,
-    },
+  constructor(
+    @InjectRepository(EmailLog)
+    private readonly emailLogRepo: Repository<EmailLog> // ✅ FIXED
+  ) {
+    this.transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASSWORD,
+      },
+    });
+
+    // SMTP check
+    this.transporter.verify((error) => {
+      if (error) {
+        console.error("❌ SMTP connection error:", error);
+      } else {
+        console.log("✅ SMTP server is ready to send emails");
+      }
+    });
+  }
+
+
+
+
+ // ✅ NEW: Custom/Bulk Email Handler
+  @Process("sendCustomEmailSys")
+  async handleCustomEmail(job: Job) {
+    const { email, subject, html, templateId } = job.data;
+
+    try {
+      await this.transporter.sendMail({
+        from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
+        to: email,
+        subject,
+        html,
+      });
+
+      // ✅ SAVE SUCCESS
+      await this.emailLogRepo.save({
+        email,
+        templateId,
+        status: "sent",
+      });
+
+      this.logger.log(`Email sent to ${email}`);
+
+    } catch (err: unknown) {
+  const errorMessage =
+    err instanceof Error ? err.message : "Unknown error";
+
+  await this.emailLogRepo.save({
+    email,
+    templateId,
+    status: "failed",
+    error: errorMessage,
   });
 
-  // 🔥 ADD THIS
-  this.transporter.verify((error, success) => {
-    if (error) {
-      console.error("❌ SMTP connection error:", error);
-    } else {
-      console.log("✅ SMTP server is ready to send emails");
-    }
-  });
+  throw err;
 }
+  }
+
+
+
+
 
 
   @Process("sendWelcomeEmailSys")

@@ -186,6 +186,32 @@ async sendPasswordSetupEmailSys(
     return job;
   }
 
+
+async sendBulkEmail(
+  users: any[],
+  subject: string,
+  html: string,
+  templateId?: string
+) {
+  for (const user of users) {
+    await this.emailQueue.add(
+      "sendCustomEmailSys",
+      {
+        email: user.email,
+        subject,
+        html: html.replace("{{name}}", user.name),
+        templateId,
+      },
+      {
+        attempts: 3,
+        backoff: { type: "exponential", delay: 1000 },
+      }
+    );
+  }
+
+  return { message: `Queued ${users.length} emails` };
+}
+
   async getQueueMetrics() {
     try {
       const [waiting, active, completed, failed, delayed] = await Promise.all([

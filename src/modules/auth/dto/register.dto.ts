@@ -1,4 +1,10 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MinLength
+} from "class-validator";
 
 export class RegisterDto {
   @IsString()
@@ -11,13 +17,6 @@ export class RegisterDto {
   @IsString()
   @IsNotEmpty()
   mobile!: string;
-  
-  @IsOptional()
-  @IsString()
-  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, {
-    message: "Invalid PAN format (e.g. ABCDE1234F)",
-  })
-  panNumber!: string;
 
   @IsString()
   @MinLength(6)
