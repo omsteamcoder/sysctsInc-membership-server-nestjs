@@ -30,4 +30,8 @@ export class RegisterDto {
   @IsOptional()
   @IsString()
   deviceId?: string;
+
+  @IsOptional()
+@IsString()
+referralCode?: string;
 }

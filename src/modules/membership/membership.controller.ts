@@ -21,6 +21,8 @@ export class MembershipController {
   @Post("assign")
   @Roles("admin")
   assignPlan(@Body() body: { userId: number; planType: string; planId: number }) {
+      console.log("🔥 MEMBERSHIP CONTROLLER HIT");
+
     return this.service.assignPlan(body.userId, body.planType, body.planId);
   }
 

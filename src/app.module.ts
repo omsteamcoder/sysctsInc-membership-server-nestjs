@@ -22,8 +22,16 @@ import { PaymentsModule } from "modules/payments/payments.module";
 import { TicketsModule } from "modules/tickets/tickets.module";
 import { AuditLogsModule } from "modules/audit-logs/audit-logs.module";
 import { ToursModule } from "modules/tours/tours.module";
+import { KycModule } from "./modules/kyc/kyc.module";
+import { MembershipModule } from "./modules/membership/membership.module";
+import { ReferralModule } from "./modules/referral/referral.module";
+import { ConfigModule } from '@nestjs/config';
+
+
+
 @Module({
   imports: [
+     ConfigModule.forRoot({ isGlobal: true }), // ✅ REQUIRED
     // 👇 Import your global infrastructure modules here
     DatabaseModule,
     CacheModule,
@@ -52,6 +60,9 @@ import { ToursModule } from "modules/tours/tours.module";
     UsersModule,
     EmailModule,
     ProfileModule,
+      KycModule,   
+      MembershipModule,
+      ReferralModule,
     BlogsModule,
     ImageOptimizationModule,
     UploadModule,

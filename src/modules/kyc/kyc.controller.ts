@@ -1,6 +1,8 @@
 import {
   Controller,
   Post,
+  Get,
+  Patch,
   Req,
   Param,
   Body,
@@ -23,27 +25,61 @@ export class KycController {
     return this.service.submitKyc(req.user.userId);
   }
 
-  @Post("approve/:userId")
-  @Roles("admin")
-  approveKyc(
-    @Param("userId", ParseIntPipe) userId: number,
-    @Req() req,
-  ) {
-    return this.service.approveKyc(userId, req.user.userId);
-  }
 
-  @Post("reject/:userId")
-  @Roles("admin")
-  rejectKyc(
-    @Param("userId", ParseIntPipe) userId: number,
-    @Body() body: { reason: string },
-  ) {
-    return this.service.rejectKyc(userId, body.reason);
-  }
+  
+  @Get("pending")
+@Roles("admin")
+getPendingKyc() {
+  return this.service.getPendingKyc();
+}
 
-  @Post("unlock/:userId")
-  @Roles("admin")
-  unlockKyc(@Param("userId", ParseIntPipe) userId: number) {
-    return this.service.unlockKyc(userId);
-  }
+
+
+@Get("approved")
+@Roles("admin")
+getApprovedKyc() {
+  return this.service.getApprovedKyc();
+}
+
+
+@Get("rejected")
+@Roles("admin")
+getRejectedKyc() {
+  return this.service.getRejectedKyc();
+}
+
+
+ 
+
+  @Patch("approve/:userId")
+approveKyc(
+  @Param("userId") userId: number,
+  @Req() req
+) {
+  const adminId = req.user.userId;
+
+  return this.service.approveKyc(userId, adminId);
+}
+
+@Patch("reject/:userId")
+rejectKyc(
+  @Param("userId") userId: number,
+  @Body() body: { reason: string },
+  @Req() req
+) {
+  const adminId = req.user.userId; // ✅ from JWT
+
+  return this.service.rejectKyc(userId, adminId, body.reason);
+}
+
+@Patch("unlock/:userId")
+unlockKyc(
+  @Param("userId") userId: number,
+  @Req() req
+) {
+  const adminId = req.user.userId;
+
+  return this.service.unlockKyc(userId, adminId);
+}
+
 }

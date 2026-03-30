@@ -166,7 +166,26 @@ if (existingUser.rows.length) {
 
 
 
+let referredBy = null;
 
+// ✅ Only if referral code provided
+if (dto.referralCode) {
+  const refUser = await this.db.query(
+    `SELECT id, role_id FROM users WHERE referral_code = $1`,
+    [dto.referralCode]
+  );
+
+  if (refUser.rows.length) {
+    const ref = refUser.rows[0];
+
+    // ❌ Prevent admin referral
+    if (ref.role_id === 1) {
+      throw new BadRequestException("Invalid referral code");
+    }
+
+    referredBy = ref.id;
+  }
+}
 
 
 

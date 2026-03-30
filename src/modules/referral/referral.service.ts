@@ -1,58 +1,105 @@
 import { Injectable, BadRequestException } from "@nestjs/common";
 import { PostgresService } from "../../db/postgres.service";
+import { ConfigService } from "@nestjs/config";
 
 @Injectable()
 export class ReferralService {
-  constructor(private readonly db: PostgresService) {}
+  constructor(
+    private readonly db: PostgresService,
+    private readonly config: ConfigService
+  ) {}
 
-  // 🟢 Get referral link
+  // 🔗 Get referral link (ONLY for RBA users)
   async getReferralLink(userId: number) {
-    const code = `REF${userId}`;
+    const user = await this.db.query(
+      `SELECT referral_code, is_rba_member FROM users WHERE id = $1`,
+      [userId]
+    );
+
+    const u = user.rows[0];
+
+    if (!u || !u.is_rba_member) {
+      throw new BadRequestException("Only RBA users can access referral link");
+    }
+
+    const appUrl = this.config.get<string>("APP_URL");
 
     return {
-      referralCode: code,
-      referralLink: `https://yourapp.com/ref/${code}`,
+      referralCode: u.referral_code,
+      referralLink: `${appUrl}/register?ref=${u.referral_code}`,
     };
   }
 
-  // 🟢 Add commission via referral
-  async addReferralCommission(referralCode: string, amount: number) {
-    // Extract userId from code (REF123 → 123)
-    const userId = Number(referralCode.replace("REF", ""));
+  // 💰 Add commission
+  async addReferralCommission(data: {
+    referralCode: string;
+    amount: number;
+    sourceType: "membership" | "product" | "package";
+    sourceId?: number;
+    fromUserId: number;
+  }) {
+    const { referralCode, amount, sourceType, sourceId, fromUserId } = data;
 
-    if (!userId) {
+    const refUser = await this.db.query(
+      `SELECT id FROM users WHERE referral_code = $1`,
+      [referralCode]
+    );
+
+    if (!refUser.rows.length) {
       throw new BadRequestException("Invalid referral code");
     }
 
-    const commission = amount * 0.1; // 10%
+    const referrerId = refUser.rows[0].id;
 
-    await this.db.query("BEGIN");
+    let percentage = 0;
+    if (sourceType === "membership") percentage = 0.1;
+    if (sourceType === "package") percentage = 0.08;
+    if (sourceType === "product") percentage = 0.05;
+
+    const commission = amount * percentage;
+
+    const client = await this.db.getClient();
 
     try {
-      // 1️⃣ Add transaction
-      await this.db.query(
-        `INSERT INTO wallet_transactions (user_id, amount, type, source)
-         VALUES ($1, $2, 'credit', 'referral')`,
-        [userId, commission],
+      await client.query("BEGIN");
+
+      await client.query(
+        `
+        INSERT INTO commissions (user_id, from_user_id, amount, source_type, source_id)
+        VALUES ($1, $2, $3, $4, $5)
+        `,
+        [referrerId, fromUserId, commission, sourceType, sourceId || null]
       );
 
-      // 2️⃣ Update earned balance
-      await this.db.query(
-        `UPDATE profile 
-         SET earned_balance = COALESCE(earned_balance, 0) + $1
-         WHERE user_id = $2`,
-        [commission, userId],
+      await client.query(
+        `
+        INSERT INTO wallet_transactions (user_id, amount, type, source)
+        VALUES ($1, $2, 'credit', $3)
+        `,
+        [referrerId, commission, sourceType]
       );
 
-      await this.db.query("COMMIT");
+      await client.query(
+        `
+        UPDATE profile
+        SET earned_balance = COALESCE(earned_balance, 0) + $1
+        WHERE user_id = $2
+        `,
+        [commission, referrerId]
+      );
+
+      await client.query("COMMIT");
 
       return {
-        message: "Referral commission added",
+        message: "Commission added successfully",
         commission,
+        referrerId,
       };
-    } catch (e) {
-      await this.db.query("ROLLBACK");
-      throw e;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   }
 }

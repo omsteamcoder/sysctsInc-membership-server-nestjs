@@ -69,6 +69,7 @@ export class ProfileService {
 
 
     u.account_number,
+    u.is_rba_member,
 u.account_holder_name,
 u.bank_name,
 u.branch,
@@ -100,6 +101,7 @@ u.wallet_verified,
     COALESCE(p.membership_type, '') as membership_type,
     COALESCE(p.plan_id, 0) as plan_id,
     p.plan_validity as plan_validity,
+    COALESCE(p.kyc_status, 'draft') as kyc_status,
 
     CASE 
       WHEN p.plan_validity IS NOT NULL AND p.plan_validity > NOW()
@@ -153,15 +155,15 @@ const isProfileComplete =
 const actions = {
   update_profile: true,
   submit_kyc: isProfileComplete && profile.kyc_status === "draft",
-  take_membership: !profile.is_membership_active,
-  take_rba: !profile.is_rba_member,
+take_membership: profile.kyc_status === "verified" && !profile.is_membership_active,
+take_rba: profile.is_membership_active && !profile.is_rba_member,
 };
 
 // Attach to response
 profile.is_profile_complete = !!isProfileComplete;
 profile.actions = actions;
 
-
+profile.is_rba_active = !!profile.is_rba_member;
 
     if (profile.dob) {
       profile.dob = new Date(profile.dob).toISOString().split("T")[0];
@@ -241,6 +243,38 @@ profile.actions = actions;
   }
 
   async createOrUpdate(userId: number, data: Partial<ProfileData>) {
+
+    // 🔒 KYC LOCK CHECK (ADD HERE)
+const profileCheck = await this.db.query(
+  `SELECT kyc_status FROM profile WHERE user_id = $1`,
+  [userId]
+);
+
+const isVerified = profileCheck.rows[0]?.kyc_status === "verified";
+
+if (isVerified) {
+  const restrictedFields = [
+    "pan_number",
+    "aadhaar_number",
+    "account_number",
+    "account_holder_name",
+    "bank_name",
+    "ifsc_code"
+  ];
+
+  const tryingToUpdateRestricted = Object.keys(data).some((key) =>
+    restrictedFields.includes(key)
+  );
+
+  if (tryingToUpdateRestricted) {
+    throw new BadRequestException(
+      "KYC verified. Cannot update PAN, Aadhaar or Bank details."
+    );
+  }
+}
+
+
+
     const client = await this.db.getClient();
 
     try {

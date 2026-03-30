@@ -16,22 +16,32 @@ import { Roles } from "../auth/roles.decorator";
 export class ReferralController {
   constructor(private readonly service: ReferralService) {}
 
-  // Get referral link
+  // 🔗 Get referral link (RBA users)
   @Get()
   @Roles("user")
   getReferral(@Req() req) {
     return this.service.getReferralLink(req.user.userId);
   }
 
-  // Admin triggers commission (on sale)
+  // 💰 Add commission (membership / product / package)
   @Post("commission")
   @Roles("admin")
   addReferralCommission(
-    @Body() body: { referralCode: string; amount: number },
+    @Body()
+    body: {
+      referralCode: string;
+      amount: number;
+      sourceType: "membership" | "product" | "package";
+      sourceId?: number;
+      fromUserId: number;
+    },
   ) {
-    return this.service.addReferralCommission(
-      body.referralCode,
-      body.amount,
-    );
+    return this.service.addReferralCommission({
+      referralCode: body.referralCode,
+      amount: body.amount,
+      sourceType: body.sourceType,
+      sourceId: body.sourceId,
+      fromUserId: body.fromUserId,
+    });
   }
 }
