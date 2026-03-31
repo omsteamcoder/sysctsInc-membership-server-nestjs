@@ -504,6 +504,10 @@ if (dto.referralCode) {
       const resetToken = crypto.randomBytes(32).toString("hex");
       const resetTokenExpires = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
 
+      // ✅ DEBUG LINK
+const resetLink = `http://localhost:3000/reset-password?token=${resetToken}`;
+console.log("RESET LINK:", resetLink);
+
       await this.db.query(
         `UPDATE users 
        SET reset_token = $1, reset_token_expires = $2 

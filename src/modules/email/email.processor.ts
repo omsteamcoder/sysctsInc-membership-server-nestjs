@@ -188,7 +188,7 @@ async handlePasswordResetEmail(
 
     const resetUrl = `${
       process.env.FRONTEND_URLS?.split(",")[0]
-    }/portal/reset-password?token=${token}`;
+    }/reset-password?token=${token}`;
 
     const info = await this.transporter.sendMail({
       from: `"${process.env.CLIENT_NAME}" <${process.env.EMAIL_USER}>`,
