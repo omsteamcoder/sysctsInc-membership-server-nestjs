@@ -262,17 +262,13 @@ if (isVerified) {
     "ifsc_code"
   ];
 
-  const tryingToUpdateRestricted = Object.keys(data).some((key) =>
-    restrictedFields.includes(key)
-  );
-
-  if (tryingToUpdateRestricted) {
-    throw new BadRequestException(
-      "KYC verified. Cannot update PAN, Aadhaar or Bank details."
-    );
-  }
-}
-
+  // 🔥 FIX: remove restricted fields instead of throwing error
+  restrictedFields.forEach((field) => {
+    if (data[field] !== undefined) {
+      delete data[field];
+    }
+  });
+} 
 
 
     const client = await this.db.getClient();
