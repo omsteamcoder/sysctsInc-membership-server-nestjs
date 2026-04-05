@@ -103,11 +103,11 @@ u.wallet_verified,
     p.plan_validity as plan_validity,
     COALESCE(p.kyc_status, 'draft') as kyc_status,
 
-    CASE 
-      WHEN p.plan_validity IS NOT NULL AND p.plan_validity > NOW()
-      THEN true
-      ELSE false
-    END as is_membership_active
+ CASE 
+  WHEN p.membership_type = 'rba' THEN true
+  WHEN p.plan_validity IS NOT NULL AND p.plan_validity > NOW() THEN true
+  ELSE false
+END as is_membership_active
 
   FROM users u
   LEFT JOIN roles r ON u.role_id = r.id

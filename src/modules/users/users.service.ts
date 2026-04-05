@@ -459,24 +459,38 @@ export class UsersService {
 
       this.logger.debug(`❌ Cache MISS for user:${id} - querying database`);
       const dbStartTime = Date.now();
-      const res = await this.db.query(
-        `SELECT 
-  u.id, u.name, u.email, u.mobile, u.role_id,
-  r.name as role_name, r.permissions,
-  u.legacy_user_flag, u.registration_source,
-  u.mobile_verified, u.pan_number, u.device_id,
-  u.last_login_at, u.login_count, u.created_at, u.updated_at,
+const res = await this.db.query(
+  `
+SELECT 
+  u.*,
+  r.name as role_name,
+  r.permissions,
+
   CASE 
     WHEN u.password_hash IS NOT NULL AND LENGTH(TRIM(u.password_hash)) > 0 
     THEN true 
     ELSE false 
-  END AS can_login
+  END AS can_login,
+
+  -- ✅ PLAN DATA
+  up.plan_id,
+  up.service_type AS membership_type,
+  up.start_date,
+  up.end_date AS plan_validity,
+  up.is_active AS is_membership_active,
+
+  -- ✅ RBA
+  u.is_rba_member AS is_rba_active
+
 FROM users u
 LEFT JOIN roles r ON u.role_id = r.id
+LEFT JOIN user_plans up 
+  ON u.id = up.user_id AND up.is_active = true
+
 WHERE u.id = $1
 `,
-        [id],
-      );
+  [id],
+);
       const dbDuration = Date.now() - dbStartTime;
 
       if (res.rows[0]) {
@@ -1541,22 +1555,36 @@ WHERE u.id = $1
 
     return res.rows;
   }
-  async hardDeleteUser(userId: number) {
-    await this.db.query("BEGIN");
+async hardDeleteUser(userId: number) {
+  await this.db.query("BEGIN");
 
-    try {
-      await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
-      await this.db.query(`DELETE FROM users WHERE id = $1`, [userId]);
+  try {
+    // ✅ DELETE CHILD TABLES FIRST (IMPORTANT)
 
-      await this.db.query("COMMIT");
+    await this.db.query(`DELETE FROM payments WHERE user_id = $1`, [userId]);
 
-      await this.cache.delPattern("profiles:*");
-      await this.cache.delPattern("users:*");
-    } catch (e) {
-      await this.db.query("ROLLBACK");
-      throw e;
-    }
+    await this.db.query(`DELETE FROM user_plans WHERE user_id = $1`, [userId]);
+
+    await this.db.query(`DELETE FROM audit_logs WHERE target_user_id = $1`, [userId]);
+
+    await this.db.query(`DELETE FROM profile WHERE user_id = $1`, [userId]);
+
+    // ✅ THEN DELETE USER
+    await this.db.query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+    await this.db.query("COMMIT");
+
+    await this.cache.delPattern("profiles:*");
+    await this.cache.delPattern("users:*");
+
+    return { deleted: true };
+  } catch (e) {
+    console.error("HARD DELETE ERROR:", e); // 👈 ADD THIS
+    await this.db.query("ROLLBACK");
+    throw e;
   }
+}
+
 
   async restoreUser(userId: number) {
     await this.db.query(
