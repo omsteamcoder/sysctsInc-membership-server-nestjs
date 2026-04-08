@@ -221,16 +221,9 @@ profile.is_rba_active = !!profile.is_rba_member;
     private readonly cache: RedisCacheService,
   ) {}
 
-  async getFullProfile(userId: number): Promise<ProfileData> {
-    const cacheKey = `full_profile:${userId}`;
-
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
-
-    const fresh = await this.getFullProfileFresh(userId);
-    await this.cache.set(cacheKey, fresh, 300);
-    return fresh;
-  }
+async getFullProfile(userId: number): Promise<ProfileData> {
+  return this.getFullProfileFresh(userId);
+}
 
   async updateProfile(
     userId: number,
